@@ -313,15 +313,20 @@ function stopListeners() {
     try { u(); } catch {}
   });
   unsubs = [];
+  navStack.length = 0;
+  navStack.push({ tab: "dashboard", dynamicId: "" });
+  state.activeTab = "dashboard";
+  state.activeDynamicId = "";
+  updateBackBtn();
 }
 
 function evaluateAccessStatus() {
   const acc = state.account;
   const now = Date.now();
-  const trialDays = Math.max(1, Number(state.platformConfig?.trialDays || 60));
+  const trialDays = Math.max(60, Number(state.platformConfig?.trialDays || 60));
   const trialMs = trialDays * 86400000;
 
-  if (!acc) return { allowed: true, label: "Initializing...", sub: "Checking account", isTrial: true };
+  if (!acc) return { allowed: true, label: "Initializing...", sub: "Syncing school data", isTrial: true };
   if (acc.approvalStatus === "Suspended") {
     return { allowed: false, title: "School Account Suspended", message: acc.adminMessage || "Your school account has been suspended by Super Admin.", label: "Suspended", sub: "Contact Super Admin" };
   }
@@ -331,7 +336,7 @@ function evaluateAccessStatus() {
       const daysLeft = Math.ceil((expMs - now) / 86400000);
       return { allowed: true, label: `${acc.subscriptionStatus || "Active"} Plan`, sub: `${daysLeft} days left`, isTrial: false };
     }
-    return { allowed: false, title: "Monthly Plan Expired", message: acc.adminMessage || "Your approved school subscription has expired. Submit payment receipt below.", label: "Expired", sub: "Renewal required" };
+    return { allowed: false, title: "Monthly Plan Expired", message: acc.adminMessage || "Your approved school subscription has expired. Submit monthly payment receipt below — all your school data stays 100% safe.", label: "Expired", sub: "Renewal required" };
   }
 
   const createdMs = tsMillis(acc.createdAt);
@@ -344,7 +349,7 @@ function evaluateAccessStatus() {
   return {
     allowed: false,
     title: `${trialDays}-Day Free Window Completed`,
-    message: acc.adminMessage || `Your ${trialDays}-day free trial has ended. Please submit your monthly renewal payment to unlock the PC & Android School Portal.`,
+    message: acc.adminMessage || `Your ${trialDays}-day free trial has ended. Please submit your monthly renewal payment to unlock the PC & Android School Portal — zero data is deleted.`,
     label: "Locked",
     sub: "Renewal required",
   };
@@ -589,12 +594,28 @@ const TAB_TITLES = {
   dynamic: ["Live Custom Module", "Synced dynamically from Super Admin Console"],
 };
 
-function switchTab(tab, dynamicId = "") {
+const navStack = [{ tab: "dashboard", dynamicId: "" }];
+
+function updateBackBtn() {
+  const backBtn = document.getElementById("navBackBtn");
+  if (backBtn) backBtn.hidden = navStack.length <= 1;
+}
+
+function switchTab(tab, dynamicId = "", pushHistory = true) {
+  const prevSame = state.activeTab === tab && (tab !== "dynamic" || state.activeDynamicId === dynamicId);
   state.activeTab = tab;
   if (dynamicId) state.activeDynamicId = dynamicId;
 
+  if (pushHistory && !prevSame) {
+    navStack.push({ tab, dynamicId: tab === "dynamic" ? state.activeDynamicId : "" });
+    try {
+      history.pushState({ tab, dynamicId: state.activeDynamicId }, "", `#${tab}${dynamicId ? `/${dynamicId}` : ""}`);
+    } catch {}
+  }
+  updateBackBtn();
+
   document.querySelectorAll(".nav-item[data-tab]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.tab === tab && !dynamicId);
+    b.classList.toggle("active", b.dataset.tab === tab && tab !== "dynamic");
   });
   document.querySelectorAll(".nav-item[data-dyn]").forEach((b) => {
     b.classList.toggle("active", tab === "dynamic" && b.dataset.dyn === state.activeDynamicId);
@@ -612,9 +633,32 @@ function switchTab(tab, dynamicId = "") {
     document.getElementById("pageHeading").textContent = h;
     document.getElementById("pageSubheading").textContent = sub;
   }
+  window.scrollTo({ top: 0, behavior: "instant" });
   closeDrawer();
   renderCurrentTab();
 }
+
+const navBackBtn = document.getElementById("navBackBtn");
+if (navBackBtn) {
+  navBackBtn.onclick = () => {
+    if (navStack.length > 1) {
+      navStack.pop();
+      const prev = navStack[navStack.length - 1];
+      switchTab(prev.tab, prev.dynamicId, false);
+    }
+  };
+}
+
+window.addEventListener("popstate", (e) => {
+  if (e.state && e.state.tab) {
+    if (navStack.length > 1) navStack.pop();
+    switchTab(e.state.tab, e.state.dynamicId || "", false);
+  } else if (navStack.length > 1) {
+    navStack.pop();
+    const prev = navStack[navStack.length - 1];
+    switchTab(prev.tab, prev.dynamicId, false);
+  }
+});
 
 document.getElementById("navMenu").addEventListener("click", (e) => {
   const btn = e.target.closest(".nav-item[data-tab]");
@@ -842,42 +886,78 @@ function renderDashboard() {
 
   host.innerHTML = `
     <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-icon" style="background:#EFF6FF;">👨‍🎓</div>
-        <div><div class="tiny muted">Total Students</div><div class="kpi-val">${state.students.length}</div><div class="tiny muted">${activeStudents} Active</div></div>
+      <div class="kpi-tile kpi-blue" id="kpiStudents">
+        <div class="kpi-icon-badge">👨‍🎓</div>
+        <div class="kpi-meta">
+          <span>Total Students</span>
+          <strong>${state.students.length}</strong>
+          <small>${activeStudents} Active Enrolled</small>
+        </div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-icon" style="background:#F0FDF4;">👩‍🏫</div>
-        <div><div class="tiny muted">Teachers &amp; Staff</div><div class="kpi-val">${state.teachers.length}</div><div class="tiny muted">${state.parents.length} Parents linked</div></div>
+      <div class="kpi-tile kpi-emerald" id="kpiTeachers">
+        <div class="kpi-icon-badge">👩‍🏫</div>
+        <div class="kpi-meta">
+          <span>Teachers &amp; Parents</span>
+          <strong>${state.teachers.length}</strong>
+          <small>${state.parents.length} Parents Linked</small>
+        </div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-icon" style="background:#FEF3C7;">💳</div>
-        <div><div class="tiny muted">Fees Collected</div><div class="kpi-val">${cur()} ${feesCollected.toLocaleString()}</div><div class="tiny muted">Pending: ${cur()} ${feesPending.toLocaleString()}</div></div>
+      <div class="kpi-tile kpi-amber" id="kpiFees">
+        <div class="kpi-icon-badge">💳</div>
+        <div class="kpi-meta">
+          <span>Fees Collected</span>
+          <strong>${cur()} ${feesCollected.toLocaleString()}</strong>
+          <small>Pending: ${cur()} ${feesPending.toLocaleString()}</small>
+        </div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-icon" style="background:#F5F3FF;">✅</div>
-        <div><div class="tiny muted">Today Present</div><div class="kpi-val">${presentToday}</div><div class="tiny muted">${state.auditLogs.length} Audit events</div></div>
+      <div class="kpi-tile kpi-violet" id="kpiAttendance">
+        <div class="kpi-icon-badge">✅</div>
+        <div class="kpi-meta">
+          <span>Today Present</span>
+          <strong>${presentToday}</strong>
+          <small>${state.auditLogs.length} Audit Events Logged</small>
+        </div>
       </div>
     </div>
 
     <div class="card">
       <div class="card-head">
-        <h3>Quick PC Actions</h3>
-        <span class="tiny muted">All updates sync immediately to Android App &amp; Parent Portal</span>
+        <div>
+          <h3>Quick PC Actions</h3>
+          <span class="tiny muted">Every update syncs live with Android App &amp; Parent Portal</span>
+        </div>
       </div>
-      <div class="chip-bar">
-        <button class="btn btn-primary" id="qaAddStudent">+ Add Student</button>
-        <button class="btn btn-emerald" id="qaAddFee">+ Collect Fee</button>
-        <button class="btn btn-amber" id="qaMarkAtt">✅ Mark Attendance</button>
-        <button class="btn btn-violet" id="qaOpenStudio">🪪 Open Card &amp; Print Studio</button>
-        <button class="btn btn-outline" id="qaOpenCert">📜 Leaving Certificate</button>
-        <button class="btn btn-outline" id="qaPrintSummary">🖨️ Print School Summary</button>
+      <div class="spotlight-grid">
+        <button class="action-card ac-blue" id="qaAddStudent" type="button">
+          <div class="ac-icon">👨‍🎓</div>
+          <div><strong>+ Add Student</strong><small>B-Form, Father/Mother CNIC &amp; Photo</small></div>
+        </button>
+        <button class="action-card ac-emerald" id="qaAddFee" type="button">
+          <div class="ac-icon">💳</div>
+          <div><strong>+ Collect Fee</strong><small>Generate &amp; print fee receipt</small></div>
+        </button>
+        <button class="action-card ac-amber" id="qaMarkAtt" type="button">
+          <div class="ac-icon">✅</div>
+          <div><strong>Mark Attendance</strong><small>Student &amp; staff daily register</small></div>
+        </button>
+        <button class="action-card ac-violet" id="qaOpenStudio" type="button">
+          <div class="ac-icon">🪪</div>
+          <div><strong>Cards &amp; Print Studio</strong><small>ID, Admit &amp; Result Card designer</small></div>
+        </button>
+        <button class="action-card ac-rose" id="qaOpenCert" type="button">
+          <div class="ac-icon">📜</div>
+          <div><strong>Leaving Certificate</strong><small>Auto-inactivate &amp; print PDF</small></div>
+        </button>
+        <button class="action-card ac-cyan" id="qaPrintSummary" type="button">
+          <div class="ac-icon">🖨️</div>
+          <div><strong>Print School Report</strong><small>Full roster &amp; fee summary</small></div>
+        </button>
       </div>
     </div>
 
-    <div class="grid-2-sm">
+    <div class="grid-2">
       <div class="card">
-        <div class="card-head"><h3>Recent Students</h3><button class="btn btn-sm btn-outline" id="dashSeeStudents">View All</button></div>
+        <div class="card-head"><h3>Recent Students</h3><button class="btn btn-sm btn-outline" id="dashSeeStudents">View All →</button></div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Student</th><th>Class</th><th>Status</th></tr></thead>
@@ -895,7 +975,7 @@ function renderDashboard() {
       </div>
 
       <div class="card">
-        <div class="card-head"><h3>Recent Admin Audit Trail</h3><button class="btn btn-sm btn-outline" id="dashSeeAudit">Full Log</button></div>
+        <div class="card-head"><h3>Recent Admin Audit Trail</h3><button class="btn btn-sm btn-outline" id="dashSeeAudit">Full Log →</button></div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Actor / ID</th><th>Action</th><th>Summary</th></tr></thead>
@@ -914,6 +994,10 @@ function renderDashboard() {
     </div>
   `;
 
+  document.getElementById("kpiStudents").onclick = () => switchTab("students");
+  document.getElementById("kpiTeachers").onclick = () => switchTab("teachers");
+  document.getElementById("kpiFees").onclick = () => switchTab("fees");
+  document.getElementById("kpiAttendance").onclick = () => switchTab("attendance");
   document.getElementById("qaAddStudent").onclick = () => openStudentModal();
   document.getElementById("qaAddFee").onclick = () => openFeeModal();
   document.getElementById("qaMarkAtt").onclick = () => openAttendanceModal();
