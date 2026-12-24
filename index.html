@@ -41,8 +41,8 @@
   <section id="lockScreen" class="auth-gate" hidden>
     <div class="auth-card lock-card">
       <div class="auth-crest crest-rose">🔒</div>
-      <h2 id="lockTitle">School Subscription Renewal Required</h2>
-      <p id="lockMessage" class="muted">Your 15-day free window has ended or access requires renewal approval.</p>
+      <h2 id="lockTitle">60-Day Free Trial Completed</h2>
+      <p id="lockMessage" class="muted">Your 60-day free trial has ended. Submit your monthly renewal receipt to continue — all school data remains 100% safe.</p>
       <div id="lockAccountInfo" class="info-strip"></div>
 
       <div id="paymentChannelsBox" class="stack-list" style="text-align:left;margin:14px 0;"></div>
@@ -124,6 +124,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button id="menuToggleBtn" class="icon-btn mobile-only" type="button" aria-label="Open menu">☰</button>
+          <button id="navBackBtn" class="icon-btn" type="button" aria-label="Go back" hidden title="Back to previous screen">←</button>
           <div>
             <h2 id="pageHeading">Dashboard Overview</h2>
             <p id="pageSubheading" class="tiny muted">Real-time sync active with Firebase Cloud</p>
@@ -132,7 +133,7 @@
         <div class="topbar-right">
           <input id="globalSearch" class="search-box" type="search" placeholder="Search students, roll #, parents, fees..." />
           <button id="installPwaTopBtn" class="btn btn-gold-sm" type="button" hidden>💻 Install PC App</button>
-          <span id="syncBadge" class="sync-pill">● Live</span>
+          <span id="syncBadge" class="sync-pill">● Live Sync</span>
         </div>
       </header>
 
