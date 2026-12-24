@@ -1,0 +1,19 @@
+{
+  "name": "ABC School — PC Admin Portal",
+  "short_name": "ABC School",
+  "description": "Complete Desktop & Web School Management System synced live with your Android School App.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#082754",
+  "background_color": "#F1F5F9",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
