@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#082754" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>ABC School — PC &amp; Web Admin Portal</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- LOGIN GATE -->
+  <main id="authGate" class="auth-gate">
+    <section class="auth-card">
+      <div class="auth-crest">🎓</div>
+      <span class="badge-pill">Windows • Mac • Chromebook • Live Cloud Sync</span>
+      <h1>ABC School — PC Admin Portal</h1>
+      <p class="muted">
+        Sign in with the <strong>same Google Account</strong> you use in the Android School App.
+        All Students, Fees, Attendance, Exams, Cards &amp; Leaving Certificates sync in real time.
+      </p>
+
+      <div id="authError" class="alert-box" hidden></div>
+
+      <button id="googleSignInBtn" class="btn btn-primary btn-lg btn-full" type="button">
+        <span class="g-dot">G</span> Sign in with Google
+      </button>
+
+      <button id="installPwaLoginBtn" class="btn btn-outline btn-full" type="button" hidden style="margin-top:10px;">
+        💻 Install App on PC (1-Click Desktop App)
+      </button>
+      <p id="installHintLogin" class="tiny muted" style="margin-top:10px;">
+        Tip: In Chrome or Microsoft Edge, click the <strong>Install</strong> icon in the address bar to add this portal as a desktop app on your PC.
+      </p>
+    </section>
+  </main>
+
+  <!-- TRIAL LOCK / RENEWAL GATE -->
+  <section id="lockScreen" class="auth-gate" hidden>
+    <div class="auth-card lock-card">
+      <div class="auth-crest crest-rose">🔒</div>
+      <h2 id="lockTitle">School Subscription Renewal Required</h2>
+      <p id="lockMessage" class="muted">Your 15-day free window has ended or access requires renewal approval.</p>
+      <div id="lockAccountInfo" class="info-strip"></div>
+
+      <div id="paymentChannelsBox" class="stack-list" style="text-align:left;margin:14px 0;"></div>
+
+      <form id="renewalForm" class="form-stack" style="text-align:left;">
+        <h4>Submit Monthly Payment Receipt</h4>
+        <div class="grid-2-sm">
+          <label>Payment Method *
+            <input name="paymentMethod" placeholder="e.g. EasyPaisa / JazzCash / Bank" required />
+          </label>
+          <label>Amount Paid *
+            <input name="amountLabel" placeholder="e.g. PKR 3000" required />
+          </label>
+        </div>
+        <label>Transaction ID (TxID) *
+          <input name="transactionId" placeholder="Enter TxID / Reference #" required />
+        </label>
+        <label>Sender Note (Optional)
+          <input name="senderNote" placeholder="Sender name or phone" />
+        </label>
+        <label>Upload Payment Screenshot (ImgBB / Auto-compressed)
+          <input id="renewalReceiptFile" type="file" accept="image/*" />
+        </label>
+        <button id="submitRenewalBtn" class="btn btn-primary btn-full" type="submit">Submit Renewal Request</button>
+      </form>
+
+      <div id="myRenewalsBox" class="stack-list" style="margin-top:14px;text-align:left;"></div>
+      <button id="lockSignOutBtn" class="btn btn-ghost btn-full" type="button" style="margin-top:12px;">Sign Out</button>
+    </div>
+  </section>
+
+  <!-- MAIN DESKTOP WORKSPACE -->
+  <div id="workspace" class="app-shell" hidden>
+    <div id="drawerBackdrop" class="drawer-backdrop"></div>
+
+    <aside id="sidebar" class="sidebar">
+      <div class="brand-box">
+        <div id="sideLogoHost" class="side-logo">🏫</div>
+        <div class="brand-text">
+          <strong id="sideSchoolName">ABC Model School</strong>
+          <small id="sideTagline">PC Admin Portal</small>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navMenu">
+        <button class="nav-item active" data-tab="dashboard"><span>📊</span><span>Dashboard</span></button>
+        <button class="nav-item" data-tab="students"><span>👨‍🎓</span><span>Students</span></button>
+        <button class="nav-item" data-tab="parents"><span>👨‍👩‍👧</span><span>Parents &amp; Portal</span></button>
+        <button class="nav-item" data-tab="teachers"><span>👩‍🏫</span><span>Teachers &amp; HR</span></button>
+        <button class="nav-item" data-tab="attendance"><span>✅</span><span>Attendance</span></button>
+        <button class="nav-item" data-tab="fees"><span>💳</span><span>Fees &amp; Finance</span></button>
+        <button class="nav-item" data-tab="academics"><span>📚</span><span>Academics &amp; Timetable</span></button>
+        <button class="nav-item" data-tab="exams"><span>🏆</span><span>Exams &amp; Results</span></button>
+        <button class="nav-item" data-tab="studio"><span>🪪</span><span>Cards &amp; Print Studio</span></button>
+        <button class="nav-item" data-tab="certificates"><span>📜</span><span>Leaving Certificates</span></button>
+        <button class="nav-item" data-tab="campus"><span>🚌</span><span>Campus &amp; Portals</span></button>
+        <button class="nav-item" data-tab="audit"><span>🛡️</span><span>Audit Logs</span></button>
+        <button class="nav-item" data-tab="settings"><span>⚙️</span><span>School Settings</span></button>
+      </nav>
+
+      <div id="dynamicNavGroup" class="dynamic-nav-group" hidden>
+        <div class="nav-section-title">LIVE MODULES</div>
+        <div id="dynamicNavList"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div id="planPill" class="plan-card">
+          <strong id="planTitle">Free Trial</strong>
+          <small id="planSub">Checking...</small>
+        </div>
+        <div class="user-row">
+          <span id="userEmailLabel" class="tiny muted text-truncate">admin@school</span>
+          <button id="signOutBtn" class="btn btn-danger-sm" type="button">Log Out</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuToggleBtn" class="icon-btn mobile-only" type="button" aria-label="Open menu">☰</button>
+          <div>
+            <h2 id="pageHeading">Dashboard Overview</h2>
+            <p id="pageSubheading" class="tiny muted">Real-time sync active with Firebase Cloud</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <input id="globalSearch" class="search-box" type="search" placeholder="Search students, roll #, parents, fees..." />
+          <button id="installPwaTopBtn" class="btn btn-gold-sm" type="button" hidden>💻 Install PC App</button>
+          <span id="syncBadge" class="sync-pill">● Live</span>
+        </div>
+      </header>
+
+      <main class="page-content">
+        <!-- DASHBOARD -->
+        <section id="tab-dashboard" class="tab-view active"></section>
+        <!-- STUDENTS -->
+        <section id="tab-students" class="tab-view"></section>
+        <!-- PARENTS -->
+        <section id="tab-parents" class="tab-view"></section>
+        <!-- TEACHERS -->
+        <section id="tab-teachers" class="tab-view"></section>
+        <!-- ATTENDANCE -->
+        <section id="tab-attendance" class="tab-view"></section>
+        <!-- FEES & FINANCE -->
+        <section id="tab-fees" class="tab-view"></section>
+        <!-- ACADEMICS & TIMETABLE -->
+        <section id="tab-academics" class="tab-view"></section>
+        <!-- EXAMS -->
+        <section id="tab-exams" class="tab-view"></section>
+        <!-- CARDS & PRINT STUDIO -->
+        <section id="tab-studio" class="tab-view"></section>
+        <!-- LEAVING CERTIFICATES -->
+        <section id="tab-certificates" class="tab-view"></section>
+        <!-- CAMPUS & STAFF PORTALS -->
+        <section id="tab-campus" class="tab-view"></section>
+        <!-- AUDIT LOGS -->
+        <section id="tab-audit" class="tab-view"></section>
+        <!-- SCHOOL SETTINGS -->
+        <section id="tab-settings" class="tab-view"></section>
+        <!-- LIVE DYNAMIC MODULE -->
+        <section id="tab-dynamic" class="tab-view"></section>
+      </main>
+    </div>
+  </div>
+
+  <!-- CRUD MODAL -->
+  <div id="crudModal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="crudModalTitle">Edit Record</h3>
+        <button id="crudModalClose" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="crudModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toastHost" class="toast-host"></div>
+
+  <!-- DEDICATED PRINT SURFACE (Visible ONLY in @media print) -->
+  <div id="printMount" class="print-mount"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
