@@ -31,6 +31,11 @@ import {
   selectStudentForStudio,
   triggerDirectPrint,
 } from "./pdf-studio.js";
+import {
+  renderLmsAdminTab,
+  syncSingleStudentPortal,
+  syncTeacherPortalCourses,
+} from "./lms-admin.js";
 
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyCOcida1Rfc3ek3E7IYbT9L6w_9UqRV7jo",
@@ -86,9 +91,23 @@ const state = {
   cardDesigns: [],
   dynamicModules: [],
   dynamicRecords: [],
+  lmsCourses: [],
+  lmsLessons: [],
+  lmsAssignments: [],
+  lmsQuizzes: [],
+  lmsSubmissions: [],
+  lmsAnnouncements: [],
+  lmsPasswordRequests: [],
+  lmsStudyScheme: [],
+  lmsHandbook: [],
+  lmsGdb: [],
+  lmsMdb: [],
+  lmsServiceRequests: [],
+  lmsTickets: [],
+  lmsCourseSelections: [],
   activeTab: "dashboard",
   activeDynamicId: "",
-  subTab: { fees: "fees", academics: "class", exams: "exam", campus: "portals" },
+  subTab: { fees: "fees", academics: "class", exams: "exam", campus: "portals", lms: "students" },
   search: "",
 };
 
@@ -96,6 +115,26 @@ let unsubs = [];
 let deferredInstallPrompt = null;
 
 /* ==================== PWA SERVICE WORKER & PC INSTALL ==================== */
+const isStandalonePwa = () =>
+  window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+
+function applyStandaloneUi() {
+  const standalone = isStandalonePwa();
+  document.documentElement.classList.toggle("standalone-mode", standalone);
+  const installLoginBtn = document.getElementById("installPwaLoginBtn");
+  const installNavBtn = document.getElementById("installPwaNavBtn");
+  const installTopBtn = document.getElementById("installPwaTopBtn");
+  const installHint = document.getElementById("installHintLogin");
+  if (standalone) {
+    if (installLoginBtn) installLoginBtn.hidden = true;
+    if (installNavBtn) installNavBtn.hidden = true;
+    if (installTopBtn) installTopBtn.hidden = true;
+    if (installHint) installHint.hidden = true;
+  }
+}
+applyStandaloneUi();
+window.matchMedia?.("(display-mode: standalone)").addEventListener?.("change", applyStandaloneUi);
+
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
@@ -103,14 +142,24 @@ if ("serviceWorker" in navigator) {
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   deferredInstallPrompt = e;
-  document.getElementById("installPwaLoginBtn").hidden = false;
-  document.getElementById("installPwaTopBtn").hidden = false;
+  if (!isStandalonePwa()) {
+    const installLoginBtn = document.getElementById("installPwaLoginBtn");
+    const installNavBtn = document.getElementById("installPwaNavBtn");
+    const installTopBtn = document.getElementById("installPwaTopBtn");
+    if (installLoginBtn) installLoginBtn.hidden = false;
+    if (installNavBtn) installNavBtn.hidden = false;
+    if (installTopBtn) installTopBtn.hidden = false;
+  }
 });
 
 window.addEventListener("appinstalled", () => {
   deferredInstallPrompt = null;
-  document.getElementById("installPwaLoginBtn").hidden = true;
-  document.getElementById("installPwaTopBtn").hidden = true;
+  const installLoginBtn = document.getElementById("installPwaLoginBtn");
+  const installNavBtn = document.getElementById("installPwaNavBtn");
+  const installTopBtn = document.getElementById("installPwaTopBtn");
+  if (installLoginBtn) installLoginBtn.hidden = true;
+  if (installNavBtn) installNavBtn.hidden = true;
+  if (installTopBtn) installTopBtn.hidden = true;
   showToast("ABC School PC App installed! Launch it anytime from Desktop / Start Menu.");
 });
 
@@ -120,12 +169,14 @@ async function promptInstallPwa() {
     await deferredInstallPrompt.userChoice;
     deferredInstallPrompt = null;
   } else {
-    showToast("In Chrome/Edge, click the Install icon in the top-right address bar to install on PC.");
+    showToast("In Chrome or Microsoft Edge, click the Install icon in the top-right address bar to install on PC.");
   }
 }
 
 document.getElementById("installPwaLoginBtn").onclick = promptInstallPwa;
 document.getElementById("installPwaTopBtn").onclick = promptInstallPwa;
+const installPwaNavBtn = document.getElementById("installPwaNavBtn");
+if (installPwaNavBtn) installPwaNavBtn.onclick = promptInstallPwa;
 
 /* ==================== HELPERS ==================== */
 function esc(v) {
@@ -162,9 +213,9 @@ function tsMillis(ts) {
 
 function pillClass(status) {
   const s = String(status || "").toLowerCase();
-  if (["active", "paid", "present", "pass", "published", "income", "available", "in stock", "completed", "on route", "added"].includes(s)) return "p-emerald";
-  if (["pending", "late", "leave", "upcoming", "low stock", "open", "edited"].includes(s)) return "p-amber";
-  if (["absent", "overdue", "blocked", "fail", "inactive", "suspended", "expense", "out of stock", "deleted", "cancelled"].includes(s)) return "p-rose";
+  if (["active", "paid", "present", "pass", "published", "income", "available", "in stock", "completed", "on route", "added", "approved", "resolved"].includes(s)) return "p-emerald";
+  if (["pending", "late", "leave", "upcoming", "low stock", "open", "edited", "replied", "in review"].includes(s)) return "p-amber";
+  if (["absent", "overdue", "blocked", "fail", "inactive", "suspended", "expense", "out of stock", "deleted", "cancelled", "rejected"].includes(s)) return "p-rose";
   return "p-blue";
 }
 
@@ -288,7 +339,7 @@ async function logAudit(moduleName, action, summary) {
 }
 
 /* ==================== AUTH & SUBSCRIPTION GATE ==================== */
-document.getElementById("googleSignInBtn").onclick = async () => {
+async function handleGoogleSignIn() {
   const errEl = document.getElementById("authError");
   errEl.hidden = true;
   try {
@@ -296,8 +347,26 @@ document.getElementById("googleSignInBtn").onclick = async () => {
   } catch (e) {
     errEl.textContent = e?.message || "Google Sign-In failed.";
     errEl.hidden = false;
+    document.getElementById("loginCardAnchor")?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
-};
+}
+
+document.getElementById("googleSignInBtn").onclick = handleGoogleSignIn;
+const googleSignInNavBtn = document.getElementById("googleSignInNavBtn");
+if (googleSignInNavBtn) googleSignInNavBtn.onclick = handleGoogleSignIn;
+const lpWhyStartBtn = document.getElementById("lpWhyStartBtn");
+if (lpWhyStartBtn) {
+  lpWhyStartBtn.onclick = () => {
+    document.getElementById("loginCardAnchor")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    handleGoogleSignIn();
+  };
+}
+const lpGetStartedBtn = document.getElementById("lpGetStartedBtn");
+if (lpGetStartedBtn) {
+  lpGetStartedBtn.onclick = () => {
+    document.getElementById("loginCardAnchor")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+}
 
 document.getElementById("signOutBtn").onclick = async () => {
   stopListeners();
@@ -550,6 +619,20 @@ function startListeners(uid) {
   watchCol("auditLogs", "auditLogs", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
   watchCol("cardDesigns", "cardDesigns");
   watchCol("dynamicRecords", "dynamicRecords", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsCourses", "lmsCourses", (a, b) => String(a.code || "").localeCompare(String(b.code || "")));
+  watchCol("lmsLessons", "lmsLessons", (a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+  watchCol("lmsAssignments", "lmsAssignments", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsQuizzes", "lmsQuizzes", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsSubmissions", "lmsSubmissions", (a, b) => tsMillis(b.updatedAt) - tsMillis(a.updatedAt));
+  watchCol("lmsAnnouncements", "lmsAnnouncements", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsPasswordRequests", "lmsPasswordRequests", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsStudyScheme", "lmsStudyScheme", (a, b) => String(a.term || "").localeCompare(String(b.term || "")));
+  watchCol("lmsHandbook", "lmsHandbook", (a, b) => String(a.category || "").localeCompare(String(b.category || "")));
+  watchCol("lmsGdb", "lmsGdb", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsMdb", "lmsMdb", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsServiceRequests", "lmsServiceRequests", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsTickets", "lmsTickets", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsCourseSelections", "lmsCourseSelections", (a, b) => tsMillis(b.updatedAt) - tsMillis(a.updatedAt));
 }
 
 onAuthStateChanged(auth, async (user) => {
@@ -589,8 +672,9 @@ const TAB_TITLES = {
   studio: ["PC Cards & Print Studio", "Design Student ID Cards, Admit Cards & Result Cards and Print directly on PC"],
   certificates: ["Leaving Certificates", "Official School Leaving Certificate generator with auto-inactive student status"],
   campus: ["Campus Operations & Staff Portals", "Role Portals, Notices, Transport, Library, Inventory & Front Office"],
+  lms: ["Student & Teacher LMS Control", "Dual Mode (School / College-University), Student Logins, Courses, Teacher Access & Oversight"],
   audit: ["Admin Activity & Audit Logs", "Track which admin/staff added, edited, or deleted every record"],
-  settings: ["School Profile & Settings", "School branding, logo, currency & session preferences"],
+  settings: ["School Profile & Settings", "School branding, logo, currency, Institute Mode & LMS preferences"],
   dynamic: ["Live Custom Module", "Synced dynamically from Super Admin Console"],
 };
 
@@ -869,6 +953,7 @@ function renderCurrentTab() {
         showToast,
       });
     case "campus": return renderCampus();
+    case "lms": return renderLmsAdminTab({ db, state, esc, pillClass, openModal, closeModal, showToast, logAudit, sha256Hex, randomCode, randomPassword });
     case "audit": return renderAudit();
     case "settings": return renderSettings();
     case "dynamic": return renderDynamicModule();
@@ -1457,26 +1542,22 @@ function openTeacherModal(existing = null) {
         portalKeyHash: teacherHash,
         updatedAt: serverTimestamp(),
       };
+      let savedTeacherId = t.id;
       if (existing) {
         await updateDoc(doc(db, "users", state.user.uid, "teachers", t.id), payload);
         await logAudit("Teachers", "EDITED", `Updated ${payload.name} (${portalId})`);
       } else {
         payload.createdAt = serverTimestamp();
-        await addDoc(collection(db, "users", state.user.uid, "teachers"), payload);
+        const ref = await addDoc(collection(db, "users", state.user.uid, "teachers"), payload);
+        savedTeacherId = ref.id;
         await logAudit("Teachers", "ADDED", `Added ${payload.name} (${portalId})`);
       }
       if (teacherHash) {
-        await setDoc(doc(db, "teacherPortals", teacherHash), {
-          schoolUid: state.user.uid,
-          schoolName: state.settings.schoolName || "ABC Model School",
-          teacherId: portalId,
-          teacherName: payload.name,
-          teacherSubject: payload.subject,
-          teacherDepartment: payload.department,
-          active: payload.status === "Active",
-          portalKeyHash: teacherHash,
-          updatedAt: serverTimestamp(),
-        }, { merge: true });
+        await syncTeacherPortalCourses({
+          db,
+          state,
+          teacher: { id: savedTeacherId, ...payload, portalKeyHash: teacherHash },
+        });
       }
       showToast("Teacher saved & synced!");
       closeModal();
@@ -2279,14 +2360,16 @@ function renderAudit() {
 function renderSettings() {
   const host = document.getElementById("tab-settings");
   const s = state.settings;
+  const lc = s.lmsConfig || {};
+  const eduMode = lc.educationMode || s.educationMode || "school";
   host.innerHTML = `
     <div class="card">
       <div class="card-head">
-        <div><h3>School Profile &amp; Branding</h3><span class="tiny muted">Appears on all Student ID Cards, Admit Cards, Result Cards, Leaving Certificates &amp; Parent Portals</span></div>
+        <div><h3>School Profile &amp; Branding</h3><span class="tiny muted">Appears on all Student ID Cards, Admit Cards, Result Cards, Leaving Certificates, Parent &amp; Student LMS Portals</span></div>
       </div>
       <form id="settingsForm" class="form-stack">
         <div class="grid-2-sm">
-          <label>School Name * <input name="schoolName" value="${esc(s.schoolName)}" required /></label>
+          <label>Institute / School Name * <input name="schoolName" value="${esc(s.schoolName)}" required /></label>
           <label>Tagline / Motto <input name="tagline" value="${esc(s.tagline)}" /></label>
         </div>
         <div class="grid-2-sm">
@@ -2298,10 +2381,38 @@ function renderSettings() {
           <label>Email <input name="email" value="${esc(s.email)}" /></label>
         </div>
         <label>Campus Address <input name="address" value="${esc(s.address)}" /></label>
+
+        <div style="border-top:1px solid var(--border);margin:10px 0 4px;padding-top:14px;">
+          <h4 style="margin:0 0 8px;color:var(--navy);">🎓 Student LMS &amp; Institute Mode Toggle</h4>
+          <p class="tiny muted" style="margin:0 0 10px;">Choose how labels, grades, and credits appear across both Admin LMS Control and Student/Teacher LMS Portals.</p>
+          <div class="grid-2-sm">
+            <label>Institute / LMS Mode *
+              <select name="educationMode">
+                <option value="school" ${eduMode === "school" ? "selected" : ""}>🏫 School Mode (Class 1–12, Periods, Marks / %)</option>
+                <option value="college" ${eduMode === "college" ? "selected" : ""}>🎓 College / University Mode (Semester, Credit Hours, CGPA)</option>
+              </select>
+            </label>
+            <label>Passing Percentage (%)
+              <input name="passingPercent" type="number" min="20" max="80" value="${Number(lc.passingPercent || 40)}" />
+            </label>
+          </div>
+          <div class="grid-2-sm" style="margin-top:10px;">
+            <label>Minimum Video Watch Tracking (%)
+              <input name="minVideoWatchPct" type="number" min="20" max="100" value="${Number(lc.minVideoWatchPct || 25)}" />
+            </label>
+            <label>Allow Student Assignment Submissions
+              <select name="allowStudentSubmissions">
+                <option value="true" ${lc.allowStudentSubmissions !== false ? "selected" : ""}>Enabled (Students Can Submit)</option>
+                <option value="false" ${lc.allowStudentSubmissions === false ? "selected" : ""}>Disabled (Read-Only)</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
         <label>Upload School Crest / Logo (ImgBB / Auto-compressed)
           <input type="file" id="schoolLogoFile" accept="image/*" />
         </label>
-        <div><button class="btn btn-primary" type="submit">💾 Save School Settings</button></div>
+        <div><button class="btn btn-primary" type="submit">💾 Save School &amp; LMS Settings</button></div>
       </form>
     </div>
   `;
@@ -2310,6 +2421,14 @@ function renderSettings() {
     const fd = new FormData(e.target);
     const file = document.getElementById("schoolLogoFile").files[0];
     const logoUrl = file ? await uploadPhotoFile(file) : (s.logoUrl || "");
+    const educationMode = String(fd.get("educationMode") || "school");
+    const lmsConfig = {
+      ...lc,
+      educationMode,
+      passingPercent: Number(fd.get("passingPercent") || 40),
+      minVideoWatchPct: Number(fd.get("minVideoWatchPct") || 25),
+      allowStudentSubmissions: fd.get("allowStudentSubmissions") !== "false",
+    };
     const payload = {
       userId: state.user.uid,
       schoolName: String(fd.get("schoolName")).trim(),
@@ -2319,12 +2438,19 @@ function renderSettings() {
       phone: String(fd.get("phone") || "").trim(),
       email: String(fd.get("email") || "").trim(),
       address: String(fd.get("address") || "").trim(),
+      educationMode,
+      lmsConfig,
       logoUrl,
       updatedAt: serverTimestamp(),
     };
     await setDoc(doc(db, "users", state.user.uid), payload, { merge: true });
-    await logAudit("Settings", "EDITED", `Updated school profile (${payload.schoolName})`);
-    showToast("School settings saved!");
+    state.settings = { ...state.settings, ...payload };
+    // Push updated school mode & name to active Student LMS portals
+    for (const stu of state.students) {
+      if (stu.lmsKeyHash) await syncSingleStudentPortal({ db, state, student: stu }).catch(() => {});
+    }
+    await logAudit("Settings", "EDITED", `Updated school & LMS settings (${educationMode === "college" ? "College/University Mode" : "School Mode"})`);
+    showToast("School & LMS settings saved and synced!");
   };
 }
 
