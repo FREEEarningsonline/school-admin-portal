@@ -11,30 +11,218 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <!-- LOGIN GATE -->
-  <main id="authGate" class="auth-gate">
-    <section class="auth-card">
-      <div class="auth-crest">🎓</div>
-      <span class="badge-pill">Windows • Mac • Chromebook • Live Cloud Sync</span>
-      <h1>ABC School — PC Admin Portal</h1>
-      <p class="muted">
-        Sign in with the <strong>same Google Account</strong> you use in the Android School App.
-        All Students, Fees, Attendance, Exams, Cards &amp; Leaving Certificates sync in real time.
-      </p>
+  <!-- PUBLIC LANDING PAGE & LOGIN GATE (Auto-hides landing sections inside installed PC App & completely hides after login) -->
+  <main id="authGate" class="landing-shell">
+    <!-- Top Sticky Bar (Landing Only) -->
+    <header class="lp-nav landing-only">
+      <div class="lp-container lp-nav-inner">
+        <div class="lp-brand">
+          <div class="lp-brand-icon">🎓</div>
+          <div>
+            <strong>ABC School Portal</strong>
+            <small>Digital School, Smart Pakistan</small>
+          </div>
+        </div>
+        <div class="lp-nav-actions">
+          <button id="installPwaNavBtn" class="btn btn-gold-sm" type="button">💻 Install PC App</button>
+          <button id="googleSignInNavBtn" class="btn btn-primary btn-sm" type="button">Sign in with Google</button>
+        </div>
+      </div>
+    </header>
 
-      <div id="authError" class="alert-box" hidden></div>
+    <!-- Hero Banner + Centered Action Card -->
+    <section class="lp-hero">
+      <div class="lp-hero-bg" aria-hidden="true"></div>
+      <div class="lp-container lp-hero-grid">
+        <div class="lp-hero-copy landing-only">
+          <div class="lp-title-eyebrow">Best</div>
+          <h1 class="lp-hero-title">
+            School Management<br />
+            Software <span class="lp-pk-pill">Pakistan 🇵🇰</span>
+          </h1>
+          <p class="lp-hero-sub">
+            A Smarter Way to Manage Your School.<br />
+            Simpler Processes. Happier Students. Brighter Futures.
+          </p>
+          <div class="lp-hero-highlights">
+            <span>✅ 60 Days Free Trial</span>
+            <span>✅ Live Android + PC Sync</span>
+            <span>✅ Direct PC Card &amp; PDF Printing</span>
+          </div>
+        </div>
 
-      <button id="googleSignInBtn" class="btn btn-primary btn-lg btn-full" type="button">
-        <span class="g-dot">G</span> Sign in with Google
-      </button>
+        <!-- Always Visible Auth Card (Shows centered alone inside installed PC App) -->
+        <section class="auth-card lp-auth-card" id="loginCardAnchor">
+          <div class="auth-crest">🎓</div>
+          <span class="badge-pill">Windows • Mac • Chromebook • Live Cloud Sync</span>
+          <h2 class="lp-auth-heading">ABC School — PC Admin Portal</h2>
+          <p class="muted lp-auth-desc">
+            Sign in with the <strong>same Google Account</strong> you use in the Android School App.
+            Students, Fees, Attendance, Exams, Cards &amp; Leaving Certificates sync in real time.
+          </p>
 
-      <button id="installPwaLoginBtn" class="btn btn-outline btn-full" type="button" hidden style="margin-top:10px;">
-        💻 Install App on PC (1-Click Desktop App)
-      </button>
-      <p id="installHintLogin" class="tiny muted" style="margin-top:10px;">
-        Tip: In Chrome or Microsoft Edge, click the <strong>Install</strong> icon in the address bar to add this portal as a desktop app on your PC.
-      </p>
+          <div id="authError" class="alert-box" hidden></div>
+
+          <button id="googleSignInBtn" class="btn btn-primary btn-lg btn-full" type="button">
+            <span class="g-dot">G</span> Sign in with Google
+          </button>
+
+          <button id="installPwaLoginBtn" class="btn btn-install btn-full" type="button" style="margin-top:10px;">
+            💻 Install App on PC (1-Click Desktop App)
+          </button>
+          <p id="installHintLogin" class="tiny muted" style="margin:10px 0 0;">
+            Tip: In Chrome or Microsoft Edge, click <strong>Install</strong> in the address bar to run as a standalone Desktop App.
+          </p>
+        </section>
+      </div>
     </section>
+
+    <!-- 5 Audience Pills Strip -->
+    <section class="lp-audience-wrap landing-only">
+      <div class="lp-container">
+        <div class="lp-audience-bar">
+          <div class="lp-aud-item"><span class="lp-aud-ico aud-pink">🎓</span><strong>For Schools</strong></div>
+          <div class="lp-aud-item"><span class="lp-aud-ico aud-blue">👩‍🏫</span><strong>For Teachers</strong></div>
+          <div class="lp-aud-item"><span class="lp-aud-ico aud-green">👨‍🎓</span><strong>For Students</strong></div>
+          <div class="lp-aud-item"><span class="lp-aud-ico aud-orange">👨‍👩‍👧</span><strong>For Parents</strong></div>
+          <div class="lp-aud-item"><span class="lp-aud-ico aud-purple">⚙️</span><strong>For Administrators</strong></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main 2-Column Colorful Showcase -->
+    <section class="lp-section landing-only">
+      <div class="lp-container lp-showcase-grid">
+        <!-- Left: 15 Feature Modules -->
+        <div class="lp-panel">
+          <div class="lp-ribbon">All-in-One School Management App</div>
+          <div class="lp-feat-grid">
+            <div class="lp-feat ft-purple"><span class="lp-feat-ico">📝</span><strong>Admissions &amp; Enrollment</strong><small>B-Form &amp; CNIC records</small></div>
+            <div class="lp-feat ft-blue"><span class="lp-feat-ico">👨‍🎓</span><strong>Student Info Management</strong><small>Photos, profiles &amp; status</small></div>
+            <div class="lp-feat ft-green"><span class="lp-feat-ico">✅</span><strong>Attendance</strong><small>Students &amp; Staff daily</small></div>
+            <div class="lp-feat ft-rose"><span class="lp-feat-ico">🗓️</span><strong>Timetable &amp; Scheduling</strong><small>Weekly printable chart</small></div>
+
+            <div class="lp-feat ft-indigo"><span class="lp-feat-ico">🏆</span><strong>Academic &amp; Exams</strong><small>Marks, grades &amp; results</small></div>
+            <div class="lp-feat ft-amber"><span class="lp-feat-ico">💰</span><strong>Fee Management</strong><small>PKR receipts &amp; dues</small></div>
+            <div class="lp-feat ft-sky"><span class="lp-feat-ico">💬</span><strong>Parent Communication</strong><small>Notices &amp; Parent Portal</small></div>
+            <div class="lp-feat ft-yellow"><span class="lp-feat-ico">🪪</span><strong>ID, Admit &amp; Result Cards</strong><small>Custom colors &amp; print PDF</small></div>
+
+            <div class="lp-feat ft-violet"><span class="lp-feat-ico">📚</span><strong>Library Management</strong><small>Books, issue &amp; return</small></div>
+            <div class="lp-feat ft-gold"><span class="lp-feat-ico">🚌</span><strong>Transport Management</strong><small>Buses, routes &amp; areas</small></div>
+            <div class="lp-feat ft-peach"><span class="lp-feat-ico">📦</span><strong>Inventory &amp; Assets</strong><small>Stock &amp; low-stock alerts</small></div>
+            <div class="lp-feat ft-cyan"><span class="lp-feat-ico">👩‍🏫</span><strong>Staff / HR Management</strong><small>Salaries &amp; portal logins</small></div>
+
+            <div class="lp-feat ft-mint"><span class="lp-feat-ico">📱</span><strong>Mobile &amp; PC Access</strong><small>Android App + Desktop PWA</small></div>
+            <div class="lp-feat ft-lavender"><span class="lp-feat-ico">🛡️</span><strong>Analytics &amp; Audit Logs</strong><small>Track every staff entry</small></div>
+            <div class="lp-feat ft-orange lp-feat-wide"><span class="lp-feat-ico">📜</span><strong>Leaving Certificates &amp; Events</strong><small>Auto-inactive &amp; print-ready</small></div>
+          </div>
+        </div>
+
+        <!-- Right: 4 Community Role Cards -->
+        <div class="lp-panel">
+          <div class="lp-ribbon">Built for the Entire School Community</div>
+          <div class="lp-roles-grid">
+            <article class="lp-role role-blue">
+              <div class="lp-role-art art-blue">👨‍🎓</div>
+              <div class="lp-role-badge bg-blue">For Students</div>
+              <ul>
+                <li>View timetable &amp; attendance</li>
+                <li>Download ID &amp; Admit cards</li>
+                <li>Check exam results &amp; grades</li>
+                <li>Get important notices instantly</li>
+              </ul>
+            </article>
+            <article class="lp-role role-orange">
+              <div class="lp-role-art art-orange">👨‍👩‍👧</div>
+              <div class="lp-role-badge bg-orange">For Parents</div>
+              <ul>
+                <li>Live Parent Portal access</li>
+                <li>Track child attendance daily</li>
+                <li>Check fee history &amp; dues</li>
+                <li>View school notices anytime</li>
+              </ul>
+            </article>
+            <article class="lp-role role-purple">
+              <div class="lp-role-art art-purple">👩‍🏫</div>
+              <div class="lp-role-badge bg-purple">For Teachers</div>
+              <ul>
+                <li>Mark attendance quickly</li>
+                <li>Enter exam marks &amp; results</li>
+                <li>Manage classes &amp; timetables</li>
+                <li>Dedicated Teacher Portal ID</li>
+              </ul>
+            </article>
+            <article class="lp-role role-green">
+              <div class="lp-role-art art-green">👔</div>
+              <div class="lp-role-badge bg-green">For Management</div>
+              <ul>
+                <li>Control entire school from PC</li>
+                <li>Monitor fees, HR &amp; audit logs</li>
+                <li>Design &amp; print cards on A4</li>
+                <li>Live real-time cloud backup</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Key Benefits Strip -->
+    <section class="lp-benefits-sec landing-only">
+      <div class="lp-container">
+        <div class="lp-ribbon lp-ribbon-center">Key Benefits</div>
+        <div class="lp-benefits-bar">
+          <div class="lp-ben"><span class="lp-ben-ico ben-purple">🎯</span><strong>Higher Operational Efficiency</strong></div>
+          <div class="lp-ben"><span class="lp-ben-ico ben-blue">🤝</span><strong>Better Communication &amp; Engagement</strong></div>
+          <div class="lp-ben"><span class="lp-ben-ico ben-green">📈</span><strong>Improved Student Performance</strong></div>
+          <div class="lp-ben"><span class="lp-ben-ico ben-amber">Rs.</span><strong>Simplified Fee Collection (PKR)</strong></div>
+          <div class="lp-ben"><span class="lp-ben-ico ben-cyan">⏱️</span><strong>Time &amp; Cost Savings</strong></div>
+          <div class="lp-ben"><span class="lp-ben-ico ben-emerald">🔒</span><strong>Secure, Reliable &amp; Scalable</strong></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Why Schools in Pakistan Choose Us -->
+    <section class="lp-why-sec landing-only">
+      <div class="lp-container lp-why-grid">
+        <div>
+          <h2>Why Schools in Pakistan<br />Choose Our School Management App?</h2>
+          <ul class="lp-why-list">
+            <li>Designed for Pakistani schools (Playgroup to Matric, FSc, O/A Levels &amp; Academies)</li>
+            <li>Supports B-Form / CNIC, Father &amp; Mother CNIC, Urdu/English sessions &amp; PKR fees</li>
+            <li>Works for schools of all sizes — from small academies to large institutions</li>
+            <li>Live Firebase Cloud sync with zero data loss and dedicated quick support</li>
+          </ul>
+        </div>
+        <div class="lp-why-visual">
+          <div class="lp-pakistan-card">
+            <div class="lp-pk-art" aria-hidden="true">🕌</div>
+            <div class="lp-pk-tagline">Digital School, Smart Pakistan</div>
+            <p class="tiny" style="margin:8px 0 0;color:#E0F2FE;">
+              60-Day Free Trial • Start on PC &amp; Android in under 1 minute
+            </p>
+            <button id="lpWhyStartBtn" class="btn btn-gold-sm" type="button" style="margin-top:12px;">
+              🚀 Sign in &amp; Start Free Trial
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer CTA Bar -->
+    <footer class="lp-footer landing-only">
+      <div class="lp-container lp-footer-inner">
+        <button id="lpGetStartedBtn" class="btn lp-cta-yellow" type="button">➜ Get Started Today</button>
+        <div class="lp-contact-row">
+          <a href="tel:+923105784772" class="lp-contact-link">📞 +92 03105784772</a>
+          <span class="lp-sep">|</span>
+          <a href="mailto:nazimmustafa911@gmail.com" class="lp-contact-link">✉️ nazimmustafa911@gmail.com</a>
+        </div>
+      </div>
+      <div class="lp-footer-bottom">
+        <span>🇵🇰 Proudly Serving Schools Across Pakistan</span>
+      </div>
+    </footer>
   </main>
 
   <!-- TRIAL LOCK / RENEWAL GATE -->
@@ -99,6 +287,7 @@
         <button class="nav-item" data-tab="studio"><span>🪪</span><span>Cards &amp; Print Studio</span></button>
         <button class="nav-item" data-tab="certificates"><span>📜</span><span>Leaving Certificates</span></button>
         <button class="nav-item" data-tab="campus"><span>🚌</span><span>Campus &amp; Portals</span></button>
+        <button class="nav-item" data-tab="lms"><span>🎓</span><span>Student LMS Control</span></button>
         <button class="nav-item" data-tab="audit"><span>🛡️</span><span>Audit Logs</span></button>
         <button class="nav-item" data-tab="settings"><span>⚙️</span><span>School Settings</span></button>
       </nav>
@@ -127,7 +316,7 @@
           <button id="navBackBtn" class="icon-btn" type="button" aria-label="Go back" hidden title="Back to previous screen">←</button>
           <div>
             <h2 id="pageHeading">Dashboard Overview</h2>
-            <p id="pageSubheading" class="tiny muted">Real-time sync active with Firebase Cloud</p>
+            <p id="pageSubheading" class="tiny muted">Real-time sync active with  Cloud</p>
           </div>
         </div>
         <div class="topbar-right">
@@ -160,6 +349,8 @@
         <section id="tab-certificates" class="tab-view"></section>
         <!-- CAMPUS & STAFF PORTALS -->
         <section id="tab-campus" class="tab-view"></section>
+        <!-- STUDENT LMS CONTROL -->
+        <section id="tab-lms" class="tab-view"></section>
         <!-- AUDIT LOGS -->
         <section id="tab-audit" class="tab-view"></section>
         <!-- SCHOOL SETTINGS -->
