@@ -1,10 +1,11 @@
-const CACHE_NAME = "abc-school-pc-portal-v1";
+const CACHE_NAME = "abc-school-pc-portal-v5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
   "./pdf-studio.js",
+  "./lms-admin.js",
   "./manifest.webmanifest",
   "./icon.svg"
 ];
