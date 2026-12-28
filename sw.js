@@ -1,4 +1,4 @@
-const CACHE_NAME = "abc-school-pc-portal-v5";
+const CACHE_NAME = "abc-school-pc-portal-v6";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
