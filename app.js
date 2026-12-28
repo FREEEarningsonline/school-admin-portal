@@ -25,6 +25,8 @@ import {
   where,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js";
 import {
+  buildChallanPrintHtml,
+  buildProspectusPrintHtml,
   renderCardStudioTab,
   renderCertificatesTab,
   selectStudentForCertificate,
@@ -98,6 +100,7 @@ const state = {
   lmsSubmissions: [],
   lmsAnnouncements: [],
   lmsPasswordRequests: [],
+  lmsPublicResetRequests: [],
   lmsStudyScheme: [],
   lmsHandbook: [],
   lmsGdb: [],
@@ -105,6 +108,8 @@ const state = {
   lmsServiceRequests: [],
   lmsTickets: [],
   lmsCourseSelections: [],
+  lmsDiplomas: [],
+  prospectusData: null,
   activeTab: "dashboard",
   activeDynamicId: "",
   subTab: { fees: "fees", academics: "class", exams: "exam", campus: "portals", lms: "students" },
@@ -200,7 +205,11 @@ function showToast(msg, isError = false) {
 }
 
 function todayStr() {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 function tsMillis(ts) {
@@ -213,9 +222,9 @@ function tsMillis(ts) {
 
 function pillClass(status) {
   const s = String(status || "").toLowerCase();
-  if (["active", "paid", "present", "pass", "published", "income", "available", "in stock", "completed", "on route", "added", "approved", "resolved"].includes(s)) return "p-emerald";
-  if (["pending", "late", "leave", "upcoming", "low stock", "open", "edited", "replied", "in review"].includes(s)) return "p-amber";
-  if (["absent", "overdue", "blocked", "fail", "inactive", "suspended", "expense", "out of stock", "deleted", "cancelled", "rejected"].includes(s)) return "p-rose";
+  if (["active", "paid", "present", "pass", "published", "income", "available", "in stock", "completed", "on route", "added", "approved", "resolved", "issued"].includes(s)) return "p-emerald";
+  if (["pending", "pending approval", "late", "leave", "upcoming", "low stock", "open", "edited", "replied", "in review"].includes(s)) return "p-amber";
+  if (["absent", "overdue", "blocked", "fail", "inactive", "suspended", "expense", "out of stock", "deleted", "cancelled", "rejected", "locked"].includes(s)) return "p-rose";
   return "p-blue";
 }
 
@@ -558,15 +567,48 @@ async function ensureUserBootstrapped(user) {
   }
 }
 
+function updateAdminBadges() {
+  const svcPending = (state.lmsServiceRequests || []).filter((r) => !r.status || r.status === "Pending" || r.status === "In Review").length;
+  const tktOpen = (state.lmsTickets || []).filter((t) => !t.status || t.status === "Open").length;
+  const selPending = (state.lmsCourseSelections || []).filter((s) => s.status === "Pending").length;
+  const privReq = (state.lmsPasswordRequests || []).filter((r) => !r.status || r.status === "Pending").length;
+  const pubReq = (state.lmsPublicResetRequests || []).filter((r) => !r.status || r.status === "Pending").length;
+  const dipPending = (state.lmsDiplomas || []).filter((d) => d.status === "Pending Approval").length;
+  const total = svcPending + tktOpen + selPending + privReq + pubReq + dipPending;
+
+  const lmsNav = document.querySelector('.nav-item[data-tab="lms"]');
+  if (lmsNav) {
+    const labelSpan = lmsNav.querySelectorAll("span")[1];
+    if (labelSpan) {
+      labelSpan.innerHTML = total > 0
+        ? `Student LMS Control <span class="nav-badge">${total}</span>`
+        : "Student LMS Control";
+    }
+  }
+}
+
+function sortNewest(a, b) {
+  const ta = tsMillis(a.createdAt || a.updatedAt) || Date.parse(a.dateStr || "") || 0;
+  const tb = tsMillis(b.createdAt || b.updatedAt) || Date.parse(b.dateStr || "") || 0;
+  return tb - ta;
+}
+
 function startListeners(uid) {
   stopListeners();
   const watchCol = (colName, stateKey, sorter) => {
-    const u = onSnapshot(collection(db, "users", uid, colName), (snap) => {
-      let arr = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      if (sorter) arr.sort(sorter);
-      state[stateKey] = arr;
-      renderCurrentTab();
-    });
+    const u = onSnapshot(
+      collection(db, "users", uid, colName),
+      (snap) => {
+        const arr = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        if (sorter) arr.sort(sorter);
+        state[stateKey] = arr;
+        updateAdminBadges();
+        renderCurrentTab();
+      },
+      (err) => {
+        console.warn(`[Admin Snapshot Error: ${colName}]`, err);
+      }
+    );
     unsubs.push(u);
   };
 
@@ -598,6 +640,25 @@ function startListeners(uid) {
     renderDynamicNav();
     if (state.activeTab === "dynamic") renderCurrentTab();
   }));
+  unsubs.push(onSnapshot(
+    query(collection(db, "lmsPublicResetRequests"), where("schoolUid", "==", uid)),
+    (snap) => {
+      state.lmsPublicResetRequests = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(sortNewest);
+      updateAdminBadges();
+      if (state.activeTab === "lms" || state.activeTab === "dashboard") renderCurrentTab();
+    },
+    (err) => console.warn("[Admin Snapshot Error: lmsPublicResetRequests]", err)
+  ));
+  unsubs.push(onSnapshot(
+    doc(db, "users", uid, "lmsMeta", "prospectus"),
+    (s) => {
+      if (s.exists()) {
+        state.prospectusData = { id: s.id, ...s.data() };
+        if (state.activeTab === "academics") renderCurrentTab();
+      }
+    },
+    (err) => console.warn("[Admin Snapshot Error: prospectus]", err)
+  ));
 
   watchCol("students", "students", (a, b) => String(a.name || "").localeCompare(String(b.name || "")));
   watchCol("parents", "parents", (a, b) => String(a.name || "").localeCompare(String(b.name || "")));
@@ -625,14 +686,15 @@ function startListeners(uid) {
   watchCol("lmsQuizzes", "lmsQuizzes", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
   watchCol("lmsSubmissions", "lmsSubmissions", (a, b) => tsMillis(b.updatedAt) - tsMillis(a.updatedAt));
   watchCol("lmsAnnouncements", "lmsAnnouncements", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
-  watchCol("lmsPasswordRequests", "lmsPasswordRequests", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
+  watchCol("lmsPasswordRequests", "lmsPasswordRequests", sortNewest);
   watchCol("lmsStudyScheme", "lmsStudyScheme", (a, b) => String(a.term || "").localeCompare(String(b.term || "")));
   watchCol("lmsHandbook", "lmsHandbook", (a, b) => String(a.category || "").localeCompare(String(b.category || "")));
-  watchCol("lmsGdb", "lmsGdb", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
-  watchCol("lmsMdb", "lmsMdb", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
-  watchCol("lmsServiceRequests", "lmsServiceRequests", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
-  watchCol("lmsTickets", "lmsTickets", (a, b) => tsMillis(b.createdAt) - tsMillis(a.createdAt));
-  watchCol("lmsCourseSelections", "lmsCourseSelections", (a, b) => tsMillis(b.updatedAt) - tsMillis(a.updatedAt));
+  watchCol("lmsGdb", "lmsGdb", sortNewest);
+  watchCol("lmsMdb", "lmsMdb", sortNewest);
+  watchCol("lmsServiceRequests", "lmsServiceRequests", sortNewest);
+  watchCol("lmsTickets", "lmsTickets", sortNewest);
+  watchCol("lmsCourseSelections", "lmsCourseSelections", sortNewest);
+  watchCol("lmsDiplomas", "lmsDiplomas", sortNewest);
 }
 
 onAuthStateChanged(auth, async (user) => {
@@ -953,7 +1015,7 @@ function renderCurrentTab() {
         showToast,
       });
     case "campus": return renderCampus();
-    case "lms": return renderLmsAdminTab({ db, state, esc, pillClass, openModal, closeModal, showToast, logAudit, sha256Hex, randomCode, randomPassword });
+    case "lms": return renderLmsAdminTab({ db, state, esc, pillClass, openModal, closeModal, showToast, logAudit, sha256Hex, randomCode, randomPassword, updateAdminBadges });
     case "audit": return renderAudit();
     case "settings": return renderSettings();
     case "dynamic": return renderDynamicModule();
@@ -969,7 +1031,32 @@ function renderDashboard() {
   const feesPending = Math.max(0, feesTotal - feesCollected);
   const presentToday = state.attendance.filter((a) => a.dateStr === todayStr() && a.status === "Present").length;
 
+  const svcPending = (state.lmsServiceRequests || []).filter((r) => !r.status || r.status === "Pending" || r.status === "In Review").length;
+  const tktOpen = (state.lmsTickets || []).filter((t) => !t.status || t.status === "Open").length;
+  const reqPending = (state.lmsPasswordRequests || []).filter((r) => !r.status || r.status === "Pending").length
+    + (state.lmsPublicResetRequests || []).filter((r) => !r.status || r.status === "Pending").length;
+  const selPending = (state.lmsCourseSelections || []).filter((s) => s.status === "Pending").length;
+  const dipPending = (state.lmsDiplomas || []).filter((d) => d.status === "Pending Approval").length;
+  const totalAlerts = svcPending + tktOpen + reqPending + selPending + dipPending;
+
   host.innerHTML = `
+    ${totalAlerts > 0 ? `
+      <div class="card" style="background:linear-gradient(135deg,#FFFBEB,#FEF3C7);border:1.5px solid #F59E0B;">
+        <div class="card-head" style="margin-bottom:8px;">
+          <div>
+            <h3 style="color:#92400E;">🔔 Pending Student LMS Requests (${totalAlerts})</h3>
+            <span class="tiny" style="color:#78350F;">Students are waiting for your response on tickets, password resets, course selections, or diplomas.</span>
+          </div>
+          <div class="chip-bar">
+            ${svcPending + tktOpen ? `<button class="btn btn-sm btn-primary" data-jump-lms="services_tickets">🧾 Services &amp; Tickets (${svcPending + tktOpen})</button>` : ""}
+            ${reqPending ? `<button class="btn btn-sm btn-danger" data-jump-lms="requests">🔐 Password Resets (${reqPending})</button>` : ""}
+            ${selPending ? `<button class="btn btn-sm btn-emerald" data-jump-lms="selection">✅ Course Selection (${selPending})</button>` : ""}
+            ${dipPending ? `<button class="btn btn-sm btn-violet" data-jump-lms="diplomas">🏆 Diplomas (${dipPending})</button>` : ""}
+          </div>
+        </div>
+      </div>
+    ` : ""}
+
     <div class="kpi-grid">
       <div class="kpi-tile kpi-blue" id="kpiStudents">
         <div class="kpi-icon-badge">👨‍🎓</div>
@@ -1079,6 +1166,12 @@ function renderDashboard() {
     </div>
   `;
 
+  host.querySelectorAll("[data-jump-lms]").forEach((b) => {
+    b.onclick = () => {
+      state.subTab.lms = b.dataset.jumpLms;
+      switchTab("lms");
+    };
+  });
   document.getElementById("kpiStudents").onclick = () => switchTab("students");
   document.getElementById("kpiTeachers").onclick = () => switchTab("teachers");
   document.getElementById("kpiFees").onclick = () => switchTab("fees");
@@ -1665,7 +1758,7 @@ function openAttendanceModal() {
 function renderFeesAndFinance() {
   const host = document.getElementById("tab-fees");
   const mode = state.subTab.fees || "fees";
-  const feesRows = filterBySearch(state.fees, ["studentName", "className", "category", "status"]);
+  const feesRows = filterBySearch(state.fees, ["studentName", "className", "category", "status", "challanNo"]);
   const finRows = filterBySearch(state.finance, ["title", "kind", "category"]);
 
   host.innerHTML = `
@@ -1680,18 +1773,19 @@ function renderFeesAndFinance() {
       <div class="table-wrap">
         ${mode === "fees" ? `
           <table>
-            <thead><tr><th>Student</th><th>Category &amp; Method</th><th>Fee / Paid</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Student</th><th>Category &amp; Method</th><th>Fee / Paid</th><th>Issue &amp; Due Date</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
               ${feesRows.map((f) => `
                 <tr>
-                  <td><strong>${esc(f.studentName)}</strong><div class="tiny muted">${esc(f.className)}</div></td>
-                  <td>${esc(f.category)} • ${esc(f.method)}</td>
+                  <td><strong>${esc(f.studentName)}</strong><div class="tiny muted">${esc(f.className)}${f.challanNo ? ` • #${esc(f.challanNo)}` : ""}</div></td>
+                  <td>${esc(f.category)}${f.feePeriod ? ` (${esc(f.feePeriod)})` : ""} • ${esc(f.method)}</td>
                   <td>${cur()} ${Number(f.feeAmount || 0).toLocaleString()}<div class="tiny muted">Paid: ${cur()} ${Number(f.paidAmount || 0).toLocaleString()}</div></td>
-                  <td>${esc(f.dateStr || "-")}</td>
+                  <td>${esc(f.dateStr || "-")}${f.dueDate ? `<div class="tiny muted">Due: ${esc(f.dueDate)}</div>` : ""}</td>
                   <td><span class="pill ${pillClass(f.status)}">${esc(f.status)}</span></td>
                   <td>
                     <div class="chip-bar">
-                      <button class="btn btn-sm btn-outline" data-fee-print="${esc(f.id)}">🖨️ Receipt</button>
+                      <button class="btn btn-sm btn-outline" data-fee-print="${esc(f.id)}" data-fmt="single" title="Print Institute Single-Copy Fee Slip">🖨️ 1-Copy</button>
+                      <button class="btn btn-sm btn-primary" data-fee-print="${esc(f.id)}" data-fmt="4copy" title="Print 4-Copy Bank Challan on A4">🏦 4-Copy</button>
                       <button class="btn btn-sm btn-danger" data-fee-del="${esc(f.id)}">Del</button>
                     </div>
                   </td>
@@ -1728,22 +1822,23 @@ function renderFeesAndFinance() {
     b.onclick = () => {
       const f = state.fees.find((x) => x.id === b.dataset.feePrint);
       if (!f) return;
-      triggerDirectPrint(`
-        <div class="a4-sheet">
-          <div class="a4-header"><h2>${esc(state.settings.schoolName)}</h2><div class="tiny muted">${esc(state.settings.address || "")} • ${esc(state.settings.phone || "")}</div></div>
-          <div class="a4-banner">OFFICIAL FEE RECEIPT</div>
-          <div class="a4-info-grid">
-            <span class="muted">Student Name:</span><strong>${esc(f.studentName)}</strong>
-            <span class="muted">Class:</span><strong>${esc(f.className)}</strong>
-            <span class="muted">Fee Category:</span><strong>${esc(f.category)}</strong>
-            <span class="muted">Payment Method:</span><strong>${esc(f.method)}</strong>
-            <span class="muted">Billed Amount:</span><strong>${cur()} ${Number(f.feeAmount || 0).toLocaleString()}</strong>
-            <span class="muted">Paid Amount:</span><strong>${cur()} ${Number(f.paidAmount || 0).toLocaleString()}</strong>
-            <span class="muted">Date &amp; Status:</span><strong>${esc(f.dateStr)} (${esc(f.status)})</strong>
-          </div>
-          <div class="sig-row"><div></div><div class="sig-line">Accounts Officer</div><div class="sig-line">Principal</div></div>
-        </div>
-      `);
+      const stu = state.students.find((s) => (s.name || "").toLowerCase() === (f.studentName || "").toLowerCase()) || {};
+      const chCfg = {
+        ...(state.settings?.challanConfig || {}),
+        templateType: b.dataset.fmt || state.settings?.challanConfig?.templateType || "single",
+        sessionLabel: state.settings?.currentSession || "",
+      };
+      triggerDirectPrint(buildChallanPrintHtml({
+        schoolName: state.settings?.schoolName || "ABC Model School",
+        tagline: state.settings?.tagline || "",
+        address: state.settings?.address || "",
+        phone: state.settings?.phone || "",
+        logoUrl: state.settings?.logoUrl || "",
+        currency: cur(),
+        student: { ...stu, currentSession: state.settings?.currentSession || "" },
+        fee: f,
+        cfg: chCfg,
+      }));
     };
   });
   host.querySelectorAll("[data-fee-del]").forEach((b) => {
@@ -1763,18 +1858,40 @@ function renderFeesAndFinance() {
 }
 
 function openFeeModal() {
-  openModal("Add / Collect Fee", `
+  openModal("Add / Collect Fee & Generate Challan", `
     <form id="feeForm" class="form-stack">
       <label>Student Name *
         <input name="studentName" list="feeStuList" required />
         <datalist id="feeStuList">${state.students.map((s) => `<option value="${esc(s.name)}">${esc(s.className)}</option>`).join("")}</datalist>
       </label>
       <div class="grid-2-sm">
-        <label>Class <input name="className" placeholder="e.g. Class 10" /></label>
+        <label>Class / Program <input name="className" placeholder="e.g. Class 10 / BS-CS" /></label>
         <label>Category <input name="category" value="Tuition Fee" /></label>
       </div>
       <div class="grid-2-sm">
-        <label>Total Fee Amount * <input type="number" name="feeAmount" required value="3000" /></label>
+        <label>Fee Period (e.g. Sept 2026) <input name="feePeriod" placeholder="September 2026" /></label>
+        <label>Challan No (Auto if blank) <input name="challanNo" placeholder="${Date.now().toString().slice(-6)}" /></label>
+      </div>
+      <div class="grid-3-sm">
+        <label>Issue Date <input type="date" name="dateStr" value="${todayStr()}" /></label>
+        <label>Due Date <input type="date" name="dueDate" value="${todayStr()}" /></label>
+        <label>Validity Date <input type="date" name="validityDate" value="${todayStr()}" /></label>
+      </div>
+      <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:10px;">
+        <div class="tiny muted" style="margin-bottom:6px;font-weight:700;">Optional Itemized Heads (Leave 0 to use Total Fee below)</div>
+        <div class="grid-3-sm">
+          <label>Tuition <input type="number" class="fee-head" name="tuitionFee" value="0" /></label>
+          <label>Fine <input type="number" class="fee-head" name="fineFee" value="0" /></label>
+          <label>Admission <input type="number" class="fee-head" name="admissionFee" value="0" /></label>
+          <label>Registration <input type="number" class="fee-head" name="regFee" value="0" /></label>
+          <label>Verification <input type="number" class="fee-head" name="verifFee" value="0" /></label>
+          <label>Exam Fee <input type="number" class="fee-head" name="examFee" value="0" /></label>
+          <label>Hostel Fee <input type="number" class="fee-head" name="hostelFee" value="0" /></label>
+          <label>After Due Amt <input type="number" name="afterDueAmount" value="0" placeholder="Auto" /></label>
+        </div>
+      </div>
+      <div class="grid-2-sm">
+        <label>Total Fee Amount * <input type="number" id="feeTotalInput" name="feeAmount" required value="3000" /></label>
         <label>Paid Amount * <input type="number" name="paidAmount" required value="3000" /></label>
       </div>
       <div class="grid-2-sm">
@@ -1785,14 +1902,21 @@ function openFeeModal() {
           <select name="status"><option value="Paid">Paid</option><option value="Pending">Pending</option><option value="Overdue">Overdue</option></select>
         </label>
       </div>
-      <label>Date <input type="date" name="dateStr" value="${todayStr()}" /></label>
       <div class="modal-actions">
         <button class="btn btn-outline" type="button" id="cancelFeeBtn">Cancel</button>
-        <button class="btn btn-primary" type="submit">Save Fee</button>
+        <button class="btn btn-primary" type="submit">Save Fee Voucher</button>
       </div>
     </form>
   `, (root) => {
     root.querySelector("#cancelFeeBtn").onclick = closeModal;
+    const heads = root.querySelectorAll(".fee-head");
+    const totalInput = root.querySelector("#feeTotalInput");
+    heads.forEach((h) => {
+      h.oninput = () => {
+        const sum = Array.from(heads).reduce((a, x) => a + Number(x.value || 0), 0);
+        if (sum > 0) totalInput.value = sum;
+      };
+    });
     root.querySelector("#feeForm").onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -1803,6 +1927,18 @@ function openFeeModal() {
         studentName: stuName,
         className: String(fd.get("className") || matched?.className || "").trim(),
         category: String(fd.get("category") || "Tuition").trim(),
+        feePeriod: String(fd.get("feePeriod") || "").trim(),
+        challanNo: String(fd.get("challanNo") || Date.now().toString().slice(-6)).trim(),
+        dueDate: String(fd.get("dueDate") || "").trim(),
+        validityDate: String(fd.get("validityDate") || "").trim(),
+        tuitionFee: Number(fd.get("tuitionFee") || 0),
+        fineFee: Number(fd.get("fineFee") || 0),
+        admissionFee: Number(fd.get("admissionFee") || 0),
+        regFee: Number(fd.get("regFee") || 0),
+        verifFee: Number(fd.get("verifFee") || 0),
+        examFee: Number(fd.get("examFee") || 0),
+        hostelFee: Number(fd.get("hostelFee") || 0),
+        afterDueAmount: Number(fd.get("afterDueAmount") || 0),
         feeAmount: Number(fd.get("feeAmount") || 0),
         paidAmount: Number(fd.get("paidAmount") || 0),
         method: String(fd.get("method") || "Cash"),
@@ -1813,7 +1949,7 @@ function openFeeModal() {
       };
       await addDoc(collection(db, "users", state.user.uid, "fees"), payload);
       await logAudit("Fees", "ADDED", `Logged ${payload.status} fee (${cur()} ${payload.paidAmount}) for ${payload.studentName}`);
-      showToast("Fee recorded!");
+      showToast("Fee voucher recorded!");
       closeModal();
     };
   });
@@ -1864,9 +2000,241 @@ function openFinanceModal() {
 }
 
 /* -------------------- 7. ACADEMICS & TIMETABLE -------------------- */
+function getDefaultProspectus() {
+  const existingCourses = (state.lmsCourses || []).map((c) => `${c.title}${c.courseType === "short_course" ? ` (${c.durationLabel || `${c.durationMonths || 3} Months`})` : ""}`);
+  return {
+    heading: "Academic Programs",
+    heroTitle: state.settings?.tagline || "Quality Education at Your Doorstep",
+    accentColor: "#082754",
+    badgeColor: "#F59E0B",
+    notes: "Admissions open on merit & entry criteria.\nTransfer & certificate rules apply per institute policy.",
+    headOffice: state.settings?.address || "Main Campus",
+    branchOffice: "",
+    faculties: [
+      {
+        name: "FACULTY OF COMPUTER SCIENCE & IT",
+        programs: [
+          { title: "BS / Degree Program", duration: "4-Year", items: ["Computer Science", "Software Engineering", "Information Technology"] },
+          { title: "Short Courses & Diplomas", duration: "3–6 Months", items: existingCourses.length ? existingCourses : ["Office Automation [New]", "Web Development", "Graphic Designing"] },
+        ],
+      },
+      {
+        name: "FACULTY OF MANAGEMENT & ARTS",
+        programs: [
+          { title: "Associate Degree Program", duration: "2-Year", items: ["Accounting & Finance", "Business Administration", "Education"] },
+          { title: "Diploma Program", duration: "1-Year", items: ["Banking & Finance", "English Language"] },
+        ],
+      },
+    ],
+  };
+}
+
 function renderAcademics() {
   const host = document.getElementById("tab-academics");
   const kind = state.subTab.academics || "class";
+
+  if (kind === "prospectus") {
+    const prosp = state.prospectusData || getDefaultProspectus();
+    const preview = buildProspectusPrintHtml({
+      schoolName: state.settings?.schoolName || "ABC Model School",
+      tagline: state.settings?.tagline || "",
+      address: state.settings?.address || "",
+      phone: state.settings?.phone || "",
+      email: state.settings?.email || "",
+      logoUrl: state.settings?.logoUrl || "",
+      session: state.settings?.currentSession || "",
+      prospectus: prosp,
+    });
+
+    host.innerHTML = `
+      <div class="card">
+        <div class="card-head">
+          <div class="chip-bar">
+            <button class="chip" data-akind="class">🏫 Classes</button>
+            <button class="chip" data-akind="subject">📘 Subjects</button>
+            <button class="chip" data-akind="timetable">🗓️ Weekly Timetable</button>
+            <button class="chip" data-akind="session">📅 Sessions</button>
+            <button class="chip active" data-akind="prospectus">📣 Academic Prospectus</button>
+          </div>
+          <div class="chip-bar">
+            <button class="btn btn-outline" id="prospImportBtn">📥 Pull From LMS Courses</button>
+            <button class="btn btn-primary" id="prospPrintBtn">🖨️ Print / Save Prospectus PDF</button>
+          </div>
+        </div>
+
+        <div class="studio-split">
+          <form id="prospForm" class="form-stack">
+            <div class="grid-2-sm">
+              <label>Brochure Heading <input name="heading" value="${esc(prosp.heading || "Academic Programs")}" required /></label>
+              <label>Slogan / Hero Banner <input name="heroTitle" value="${esc(prosp.heroTitle || "")}" /></label>
+            </div>
+            <div class="grid-2-sm">
+              <label>Header / Faculty Color <input type="color" name="accentColor" value="${esc(prosp.accentColor || "#082754")}" /></label>
+              <label>Program Badge Color <input type="color" name="badgeColor" value="${esc(prosp.badgeColor || "#F59E0B")}" /></label>
+            </div>
+            <div class="grid-2-sm">
+              <label>Head Office / Campus <input name="headOffice" value="${esc(prosp.headOffice || "")}" /></label>
+              <label>Branch / Admissions Office <input name="branchOffice" value="${esc(prosp.branchOffice || "")}" /></label>
+            </div>
+            <label>Eligibility &amp; Admission Notes (1 per line)
+              <textarea name="notes" rows="2">${esc(prosp.notes || "")}</textarea>
+            </label>
+            <div>
+              <div class="card-head" style="margin-bottom:6px;">
+                <strong class="tiny">Faculties &amp; Programs (${(prosp.faculties || []).length})</strong>
+                <button type="button" class="btn btn-sm btn-outline" id="addFacBtn">+ Add Faculty</button>
+              </div>
+              <div id="facEditorList" class="form-stack" style="gap:10px;">
+                ${(prosp.faculties || []).map((fac, fi) => `
+                  <div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:#F8FAFC;">
+                    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+                      <input type="text" data-fac-name="${fi}" value="${esc(fac.name)}" placeholder="FACULTY OF ..." style="flex:1;" />
+                      <button type="button" class="btn btn-sm btn-outline" data-add-prog="${fi}">+ Program</button>
+                      <button type="button" class="btn btn-sm btn-danger" data-del-fac="${fi}">✕</button>
+                    </div>
+                    ${(fac.programs || []).map((p, pi) => `
+                      <div style="border-top:1px dashed #CBD5E1;padding-top:6px;margin-top:6px;">
+                        <div class="grid-2-sm" style="margin-bottom:4px;">
+                          <input type="text" data-p-title="${fi}:${pi}" value="${esc(p.title)}" placeholder="BS / Diploma / Short Course" />
+                          <div style="display:flex;gap:4px;">
+                            <input type="text" data-p-dur="${fi}:${pi}" value="${esc(p.duration || "")}" placeholder="4-Year / 3-Months" style="flex:1;" />
+                            <button type="button" class="btn btn-sm btn-danger" data-del-prog="${fi}:${pi}">✕</button>
+                          </div>
+                        </div>
+                        <textarea rows="2" data-p-items="${fi}:${pi}" placeholder="One course per line (add [New] for New badge)">${esc(Array.isArray(p.items) ? p.items.join("\n") : (p.items || ""))}</textarea>
+                      </div>
+                    `).join("")}
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+            <button type="submit" class="btn btn-emerald">💾 Save Prospectus to Cloud</button>
+          </form>
+          <div class="studio-preview-stage" id="prospStage">${preview}</div>
+        </div>
+      </div>
+    `;
+
+    host.querySelectorAll("[data-akind]").forEach((b) => {
+      b.onclick = () => { state.subTab.academics = b.dataset.akind; renderAcademics(); };
+    });
+
+    const readFormDraft = () => {
+      const form = document.getElementById("prospForm");
+      const fd = new FormData(form);
+      const faculties = (prosp.faculties || []).map((fac, fi) => ({
+        name: form.querySelector(`[data-fac-name="${fi}"]`)?.value?.trim() || fac.name,
+        programs: (fac.programs || []).map((p, pi) => ({
+          title: form.querySelector(`[data-p-title="${fi}:${pi}"]`)?.value?.trim() || p.title,
+          duration: form.querySelector(`[data-p-dur="${fi}:${pi}"]`)?.value?.trim() || "",
+          items: (form.querySelector(`[data-p-items="${fi}:${pi}"]`)?.value || "").split("\n").map((x) => x.trim()).filter(Boolean),
+        })),
+      }));
+      return {
+        heading: String(fd.get("heading") || "Academic Programs").trim(),
+        heroTitle: String(fd.get("heroTitle") || "").trim(),
+        accentColor: String(fd.get("accentColor") || "#082754"),
+        badgeColor: String(fd.get("badgeColor") || "#F59E0B"),
+        headOffice: String(fd.get("headOffice") || "").trim(),
+        branchOffice: String(fd.get("branchOffice") || "").trim(),
+        notes: String(fd.get("notes") || "").trim(),
+        faculties,
+      };
+    };
+
+    const refreshProspStage = () => {
+      const draft = readFormDraft();
+      state.prospectusData = draft;
+      document.getElementById("prospStage").innerHTML = buildProspectusPrintHtml({
+        schoolName: state.settings?.schoolName || "ABC Model School",
+        tagline: state.settings?.tagline || "",
+        address: state.settings?.address || "",
+        phone: state.settings?.phone || "",
+        email: state.settings?.email || "",
+        logoUrl: state.settings?.logoUrl || "",
+        session: state.settings?.currentSession || "",
+        prospectus: draft,
+      });
+    };
+
+    document.getElementById("prospForm").oninput = refreshProspStage;
+    document.getElementById("addFacBtn").onclick = () => {
+      const draft = readFormDraft();
+      draft.faculties.push({ name: "FACULTY OF STUDIES", programs: [{ title: "Certificate Program", duration: "6 Months", items: ["Course Title [New]"] }] });
+      state.prospectusData = draft;
+      renderAcademics();
+    };
+    host.querySelectorAll("[data-del-fac]").forEach((b) => {
+      b.onclick = () => {
+        const draft = readFormDraft();
+        draft.faculties.splice(Number(b.dataset.delFac), 1);
+        state.prospectusData = draft;
+        renderAcademics();
+      };
+    });
+    host.querySelectorAll("[data-add-prog]").forEach((b) => {
+      b.onclick = () => {
+        const draft = readFormDraft();
+        const fi = Number(b.dataset.addProg);
+        draft.faculties[fi]?.programs.push({ title: "Diploma Program", duration: "1-Year", items: ["Subject 1", "Subject 2"] });
+        state.prospectusData = draft;
+        renderAcademics();
+      };
+    });
+    host.querySelectorAll("[data-del-prog]").forEach((b) => {
+      b.onclick = () => {
+        const [fi, pi] = b.dataset.delProg.split(":").map(Number);
+        const draft = readFormDraft();
+        draft.faculties[fi]?.programs.splice(pi, 1);
+        state.prospectusData = draft;
+        renderAcademics();
+      };
+    });
+
+    document.getElementById("prospImportBtn").onclick = () => {
+      const draft = readFormDraft();
+      const shortCourses = (state.lmsCourses || []).filter((c) => c.courseType === "short_course").map((c) => `${c.title} (${c.durationLabel || `${c.durationMonths || 3} Months`})`);
+      const regularCourses = (state.lmsCourses || []).filter((c) => c.courseType !== "short_course").map((c) => `${c.code}: ${c.title}`);
+      draft.faculties.push({
+        name: "OFFERED LMS & SHORT COURSES",
+        programs: [
+          { title: "Regular Academic Courses", duration: "Full Term", items: regularCourses.length ? regularCourses : ["No regular LMS courses yet"] },
+          { title: "Short Courses & Diplomas", duration: "3–12 Months", items: shortCourses.length ? shortCourses : ["No short courses yet"] },
+        ],
+      });
+      state.prospectusData = draft;
+      renderAcademics();
+      showToast("Imported active LMS Courses into Prospectus!");
+    };
+
+    document.getElementById("prospPrintBtn").onclick = () => {
+      const draft = readFormDraft();
+      triggerDirectPrint(buildProspectusPrintHtml({
+        schoolName: state.settings?.schoolName || "ABC Model School",
+        tagline: state.settings?.tagline || "",
+        address: state.settings?.address || "",
+        phone: state.settings?.phone || "",
+        email: state.settings?.email || "",
+        logoUrl: state.settings?.logoUrl || "",
+        session: state.settings?.currentSession || "",
+        prospectus: draft,
+      }));
+    };
+
+    document.getElementById("prospForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const draft = readFormDraft();
+      await setDoc(doc(db, "users", state.user.uid, "lmsMeta", "prospectus"), {
+        ...draft,
+        updatedAt: serverTimestamp(),
+      });
+      state.prospectusData = draft;
+      await logAudit("Prospectus", "EDITED", "Updated & saved Academic Programs Prospectus");
+      showToast("Academic Prospectus saved to Cloud!");
+    };
+    return;
+  }
+
   const list = filterBySearch(state.academics.filter((a) => (a.kind || "class") === kind), ["title", "subtitle", "codeOrSection", "dayOfWeek"]);
   host.innerHTML = `
     <div class="card">
@@ -1876,6 +2244,7 @@ function renderAcademics() {
           <button class="chip ${kind === "subject" ? "active" : ""}" data-akind="subject">📘 Subjects</button>
           <button class="chip ${kind === "timetable" ? "active" : ""}" data-akind="timetable">🗓️ Weekly Timetable</button>
           <button class="chip ${kind === "session" ? "active" : ""}" data-akind="session">📅 Sessions</button>
+          <button class="chip" data-akind="prospectus">📣 Academic Prospectus</button>
         </div>
         <div class="chip-bar">
           ${kind === "timetable" ? `<button class="btn btn-outline" id="printTtBtn">🖨️ Print Timetable</button>` : ""}
@@ -2361,11 +2730,12 @@ function renderSettings() {
   const host = document.getElementById("tab-settings");
   const s = state.settings;
   const lc = s.lmsConfig || {};
+  const ch = s.challanConfig || {};
   const eduMode = lc.educationMode || s.educationMode || "school";
   host.innerHTML = `
     <div class="card">
       <div class="card-head">
-        <div><h3>School Profile &amp; Branding</h3><span class="tiny muted">Appears on all Student ID Cards, Admit Cards, Result Cards, Leaving Certificates, Parent &amp; Student LMS Portals</span></div>
+        <div><h3>School Profile &amp; Branding</h3><span class="tiny muted">Appears on all Student ID Cards, Admit Cards, Result Cards, Fee Challans, Diplomas, Parent &amp; Student LMS Portals</span></div>
       </div>
       <form id="settingsForm" class="form-stack">
         <div class="grid-2-sm">
@@ -2409,10 +2779,60 @@ function renderSettings() {
           </div>
         </div>
 
+        <div style="border-top:1px solid var(--border);margin:10px 0 4px;padding-top:14px;">
+          <h4 style="margin:0 0 8px;color:var(--navy);">🏆 Short-Course Diplomas &amp; Validity Lock</h4>
+          <div class="grid-2-sm">
+            <label>Diploma Issuance Mode
+              <select name="diplomaIssueMode">
+                <option value="auto" ${lc.diplomaIssueMode !== "manual" ? "selected" : ""}>⚡ Auto-Issue Immediately When All Lessons Complete</option>
+                <option value="manual" ${lc.diplomaIssueMode === "manual" ? "selected" : ""}>🛡️ Manual Admin Approval Required</option>
+              </select>
+            </label>
+            <label>Expired Short-Course Access
+              <select name="autoLockExpiredCourses">
+                <option value="false" ${lc.autoLockExpiredCourses !== true ? "selected" : ""}>Allow Ongoing Access After End Date</option>
+                <option value="true" ${lc.autoLockExpiredCourses === true ? "selected" : ""}>🔒 Auto-Lock Lessons After End Date</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid-2-sm" style="margin-top:10px;">
+            <label>Principal / Director Signature Name <input name="principalName" value="${esc(lc.principalName || "")}" placeholder="e.g. Dr. Ahmad Khan" /></label>
+            <label>Diploma Border Color <input type="color" name="diplomaAccentColor" value="${esc(lc.diplomaAccentColor || "#4C1D95")}" /></label>
+          </div>
+        </div>
+
+        <div style="border-top:1px solid var(--border);margin:10px 0 4px;padding-top:14px;">
+          <h4 style="margin:0 0 8px;color:var(--navy);">💳 Printable Fee Challan &amp; Bank Settings</h4>
+          <div class="grid-2-sm">
+            <label>Default Student Challan Format
+              <select name="challanTemplateType">
+                <option value="single" ${ch.templateType !== "4copy" ? "selected" : ""}>📄 Single-Copy Institute Fee Slip (Itemized)</option>
+                <option value="4copy" ${ch.templateType === "4copy" ? "selected" : ""}>🏦 4-Copy Bank Challan on A4 (Student / Campus / Accounts / Bank)</option>
+              </select>
+            </label>
+            <label>Challan Theme Color <input type="color" name="challanAccentColor" value="${esc(ch.accentColor || "#1E3A8A")}" /></label>
+          </div>
+          <div class="grid-2-sm" style="margin-top:10px;">
+            <label>Bank Name <input name="bankName" value="${esc(ch.bankName || "")}" placeholder="e.g. UBL / HBL / Meezan Bank" /></label>
+            <label>Bank Account / IBAN <input name="bankAccount" value="${esc(ch.bankAccount || "")}" placeholder="Account Number / Code" /></label>
+          </div>
+          <div class="grid-2-sm" style="margin-top:10px;">
+            <label>Mobile Wallet Label <input name="walletLabel" value="${esc(ch.walletLabel || "EasyPaisa / JazzCash")}" /></label>
+            <label>Mobile Wallet Number <input name="walletNumber" value="${esc(ch.walletNumber || "")}" placeholder="03XX-XXXXXXX" /></label>
+          </div>
+          <div class="grid-2-sm" style="margin-top:10px;">
+            <label>Late Fee Fine Per Day <input type="number" min="0" name="lateFinePerDay" value="${Number(ch.lateFinePerDay || 0)}" /></label>
+            <label>Non-Refundable Footer Note <input name="challanNote" value="${esc(ch.challanNote || "All fee are non refundable.")}" /></label>
+          </div>
+          <label style="margin-top:10px;">4-Copy Payment Channels (1 per line)
+            <textarea name="paymentChannels" rows="3">${esc(ch.paymentChannels || "1. Deposit at designated Bank Branch\n2. IBFT / Mobile Banking App\n3. EasyPaisa / JazzCash Bill Payment")}</textarea>
+          </label>
+        </div>
+
         <label>Upload School Crest / Logo (ImgBB / Auto-compressed)
           <input type="file" id="schoolLogoFile" accept="image/*" />
         </label>
-        <div><button class="btn btn-primary" type="submit">💾 Save School &amp; LMS Settings</button></div>
+        <div><button class="btn btn-primary" type="submit">💾 Save School, Challan &amp; LMS Settings</button></div>
       </form>
     </div>
   `;
@@ -2428,6 +2848,21 @@ function renderSettings() {
       passingPercent: Number(fd.get("passingPercent") || 40),
       minVideoWatchPct: Number(fd.get("minVideoWatchPct") || 25),
       allowStudentSubmissions: fd.get("allowStudentSubmissions") !== "false",
+      diplomaIssueMode: String(fd.get("diplomaIssueMode") || "auto"),
+      autoLockExpiredCourses: fd.get("autoLockExpiredCourses") === "true",
+      principalName: String(fd.get("principalName") || "").trim(),
+      diplomaAccentColor: String(fd.get("diplomaAccentColor") || "#4C1D95"),
+    };
+    const challanConfig = {
+      templateType: String(fd.get("challanTemplateType") || "single"),
+      accentColor: String(fd.get("challanAccentColor") || "#1E3A8A"),
+      bankName: String(fd.get("bankName") || "").trim(),
+      bankAccount: String(fd.get("bankAccount") || "").trim(),
+      walletLabel: String(fd.get("walletLabel") || "EasyPaisa / JazzCash").trim(),
+      walletNumber: String(fd.get("walletNumber") || "").trim(),
+      lateFinePerDay: Number(fd.get("lateFinePerDay") || 0),
+      challanNote: String(fd.get("challanNote") || "All fee are non refundable.").trim(),
+      paymentChannels: String(fd.get("paymentChannels") || "").trim(),
     };
     const payload = {
       userId: state.user.uid,
@@ -2440,17 +2875,17 @@ function renderSettings() {
       address: String(fd.get("address") || "").trim(),
       educationMode,
       lmsConfig,
+      challanConfig,
       logoUrl,
       updatedAt: serverTimestamp(),
     };
     await setDoc(doc(db, "users", state.user.uid), payload, { merge: true });
     state.settings = { ...state.settings, ...payload };
-    // Push updated school mode & name to active Student LMS portals
     for (const stu of state.students) {
       if (stu.lmsKeyHash) await syncSingleStudentPortal({ db, state, student: stu }).catch(() => {});
     }
-    await logAudit("Settings", "EDITED", `Updated school & LMS settings (${educationMode === "college" ? "College/University Mode" : "School Mode"})`);
-    showToast("School & LMS settings saved and synced!");
+    await logAudit("Settings", "EDITED", `Updated school, challan & LMS settings (${educationMode})`);
+    showToast("All settings saved and synced to portals!");
   };
 }
 
