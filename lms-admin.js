@@ -3,10 +3,11 @@
  * Manages:
  *  - School Mode vs College/University Mode banner & quick switch
  *  - Student LMS Logins (STU-XXXX / Password hashed to /studentPortals/{sha256})
- *  - Courses / Subjects creation & Teacher / Student assignment
+ *  - Regular & Short Courses (3/6/12 Months) + Enrollment Start/End Window & Syllabus Topics
+ *  - Short-Course Diploma Approval Center (Auto-Issue vs Manual Approve + Landscape Print)
  *  - Teacher LMS access & course sync (/teacherPortals/{sha256})
  *  - Content & Grading Oversight (Lessons, Assignments, Quizzes, Submissions)
- *  - Forgot-Password Reset Requests
+ *  - Unified Forgot-Password Reset Requests (Subcollection + Root Public Collection)
  */
 import {
   addDoc,
@@ -17,6 +18,33 @@ import {
   setDoc,
   updateDoc,
 } from "https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js";
+import { buildDiplomaCertificateHtml, triggerDirectPrint } from "./pdf-studio.js";
+
+function localTodayStr() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function addMonthsToDateStr(baseDateStr, months) {
+  const d = new Date(`${baseDateStr || localTodayStr()}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return localTodayStr();
+  d.setMonth(d.getMonth() + Math.max(1, Number(months || 3)));
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function tsMs(ts) {
+  if (!ts) return 0;
+  if (typeof ts.toMillis === "function") return ts.toMillis();
+  if (typeof ts.seconds === "number") return ts.seconds * 1000;
+  if (typeof ts === "number") return ts;
+  return 0;
+}
 
 export async function syncSingleStudentPortal({ db, state, student, extra = {} }) {
   if (!state.user || !student?.lmsKeyHash) return;
@@ -36,18 +64,30 @@ export async function syncSingleStudentPortal({ db, state, student, extra = {} }
   await setDoc(doc(db, "studentPortals", student.lmsKeyHash), {
     schoolUid: uid,
     schoolName: state.settings?.schoolName || "ABC Model School",
+    schoolTagline: state.settings?.tagline || "",
+    schoolAddress: state.settings?.address || "",
+    schoolPhone: state.settings?.phone || "",
+    schoolEmail: state.settings?.email || "",
     schoolLogoUrl: state.settings?.logoUrl || "",
     currency: state.settings?.defaultCurrency || "PKR",
+    currentSession: state.settings?.currentSession || "",
     educationMode,
+    diplomaIssueMode: lmsConfig.diplomaIssueMode || "auto",
+    autoLockExpiredCourses: lmsConfig.autoLockExpiredCourses === true,
+    diplomaAccentColor: lmsConfig.diplomaAccentColor || "#4C1D95",
+    principalName: lmsConfig.principalName || "Principal / Director",
+    challanConfig: state.settings?.challanConfig || {},
     studentDocId: student.id,
     studentId: String(student.lmsPortalId || "").toUpperCase(),
     studentName: student.name || "Student",
+    fatherName: student.parentName || "",
     rollNo: student.rollNo || "",
     className: student.className || "",
     section: student.section || "A",
     photoUrl: student.photoUrl || "",
     attendancePercent: Number(student.attendancePercent ?? 100),
     enrolledCourseIds,
+    courseEnrollments: student.courseEnrollments || {},
     active: student.lmsActive !== false && student.status !== "Inactive",
     portalKeyHash: student.lmsKeyHash,
     updatedAt: serverTimestamp(),
@@ -76,7 +116,7 @@ export async function syncTeacherPortalCourses({ db, state, teacher }) {
 }
 
 export function renderLmsAdminTab(deps) {
-  const { db, state, esc, pillClass, openModal, closeModal, showToast, logAudit, sha256Hex, randomCode, randomPassword } = deps;
+  const { db, state, esc, pillClass, openModal, closeModal, showToast, logAudit, sha256Hex, randomCode, randomPassword, updateAdminBadges } = deps;
   const host = document.getElementById("tab-lms");
   if (!host) return;
 
@@ -87,11 +127,17 @@ export function renderLmsAdminTab(deps) {
   const courseLabel = isCollege ? "Course" : "Subject";
   const creditLabel = isCollege ? "Credit Hrs" : "Periods/Wk";
 
+  const combinedRequests = [
+    ...(state.lmsPublicResetRequests || []).map((r) => ({ ...r, _source: "public" })),
+    ...(state.lmsPasswordRequests || []).map((r) => ({ ...r, _source: "private" })),
+  ].sort((a, b) => (tsMs(b.createdAt) || Date.parse(b.dateStr || "") || 0) - (tsMs(a.createdAt) || Date.parse(a.dateStr || "") || 0));
+
   const lmsEnabledCount = state.students.filter((s) => s.lmsPortalId && s.lmsActive !== false).length;
-  const reqCount = (state.lmsPasswordRequests || []).filter((r) => r.status === "Pending").length;
+  const reqCount = combinedRequests.filter((r) => !r.status || r.status === "Pending").length;
   const svcPendingCnt = (state.lmsServiceRequests || []).filter((r) => !r.status || r.status === "Pending" || r.status === "In Review").length;
   const tktOpenCnt = (state.lmsTickets || []).filter((t) => !t.status || t.status === "Open").length;
   const selPendingCnt = (state.lmsCourseSelections || []).filter((s) => s.status === "Pending").length;
+  const dipPendingCnt = (state.lmsDiplomas || []).filter((d) => d.status === "Pending Approval").length;
   const supportBadge = svcPendingCnt + tktOpenCnt;
 
   let bodyHtml = "";
@@ -133,34 +179,87 @@ export function renderLmsAdminTab(deps) {
     bodyHtml = `
       <div class="card-head">
         <div>
-          <h3>📚 LMS ${courseLabel}s &amp; Teacher Assignments (${(state.lmsCourses || []).length})</h3>
-          <span class="tiny muted">Assign a Teacher to control Lessons, Assignments, Quizzes &amp; Grading for each ${courseLabel.toLowerCase()}</span>
+          <h3>📚 LMS ${courseLabel}s, Short Courses &amp; Teachers (${(state.lmsCourses || []).length})</h3>
+          <span class="tiny muted">Create Regular or 3/6/12-Month Short Courses, assign Teachers &amp; enroll students with validity dates</span>
         </div>
-        <button class="btn btn-sm btn-primary" id="lmsAddCourseBtn">+ Add ${courseLabel}</button>
+        <button class="btn btn-sm btn-primary" id="lmsAddCourseBtn">+ Add ${courseLabel} / Short Course</button>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Code &amp; ${courseLabel}</th><th>${unitLabel}</th><th>${creditLabel}</th><th>Assigned Teacher</th><th>Content</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Code &amp; ${courseLabel}</th><th>Type / ${unitLabel}</th><th>${creditLabel}</th><th>Assigned Teacher</th><th>Content</th><th>Actions</th></tr></thead>
           <tbody>
             ${(state.lmsCourses || []).map((c) => {
               const lCnt = (state.lmsLessons || []).filter((l) => l.courseId === c.id).length;
               const aCnt = (state.lmsAssignments || []).filter((a) => a.courseId === c.id).length;
               const qCnt = (state.lmsQuizzes || []).filter((q) => q.courseId === c.id).length;
+              const isShort = c.courseType === "short_course";
+              const enrolledCnt = Array.isArray(c.enrolledStudentIds) ? c.enrolledStudentIds.length : 0;
               return `
                 <tr>
-                  <td><code>${esc(c.code || "CRS")}</code> <strong>${esc(c.title)}</strong></td>
-                  <td>${esc(c.className || "All")}</td>
+                  <td>
+                    <code>${esc(c.code || "CRS")}</code> <strong>${esc(c.title)}</strong>
+                    ${isShort ? `<div><span class="pill p-amber">${esc(c.durationLabel || `${c.durationMonths || 3} Months`)}</span>${c.diplomaEligible !== false ? ` <span class="pill p-emerald">🏆 Diploma</span>` : ""}</div>` : ""}
+                  </td>
+                  <td>${esc(c.className || "All")}${enrolledCnt ? `<div class="tiny muted">${enrolledCnt} custom enrolled</div>` : ""}</td>
                   <td>${Number(c.creditHours || (isCollege ? 3 : 5))}</td>
                   <td><strong>${esc(c.teacherName || "Unassigned")}</strong><div class="tiny muted">${esc(c.teacherPortalId || "")}</div></td>
                   <td class="tiny">${lCnt} Les • ${aCnt} Asg • ${qCnt} Qz</td>
                   <td>
                     <div class="chip-bar">
+                      <button class="btn btn-sm btn-emerald" data-crs-enroll="${esc(c.id)}">📅 Enroll</button>
                       <button class="btn btn-sm btn-outline" data-crs-edit="${esc(c.id)}">Edit</button>
                       <button class="btn btn-sm btn-danger" data-crs-del="${esc(c.id)}">Del</button>
                     </div>
                   </td>
                 </tr>`;
-            }).join("") || `<tr><td colspan="6" class="muted">No LMS ${courseLabel.toLowerCase()}s created yet. Click "+ Add ${courseLabel}" to begin.</td></tr>`}
+            }).join("") || `<tr><td colspan="6" class="muted">No LMS ${courseLabel.toLowerCase()}s created yet. Click "+ Add ${courseLabel} / Short Course" to begin.</td></tr>`}
+          </tbody>
+        </table>
+      </div>`;
+  } else if (mode === "diplomas") {
+    const dips = state.lmsDiplomas || [];
+    const dipMode = lmsConfig.diplomaIssueMode === "manual" ? "manual" : "auto";
+    bodyHtml = `
+      <div class="card-head" style="background:#F5F3FF;border:1px solid #DDD6FE;border-radius:14px;padding:14px;margin-bottom:16px;">
+        <div>
+          <h3>🏆 Short-Course Diploma Approval Mode: <span class="pill ${dipMode === "auto" ? "p-emerald" : "p-amber"}">${dipMode === "auto" ? "Auto-Issue Immediately" : "Manual Admin Approval"}</span></h3>
+          <span class="tiny muted">Decide whether diplomas issue automatically when a student completes all lectures or wait for your approval here.</span>
+        </div>
+        <div class="chip-bar">
+          <button class="btn btn-sm ${dipMode === "auto" ? "btn-emerald" : "btn-outline"}" id="setDipAutoBtn">⚡ Auto-Issue</button>
+          <button class="btn btn-sm ${dipMode === "manual" ? "btn-amber" : "btn-outline"}" id="setDipManualBtn">🛡️ Manual Approve</button>
+          <button class="btn btn-sm btn-primary" id="manualIssueDipBtn">+ Award / Issue Diploma</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Student &amp; Father</th><th>Course &amp; Duration</th><th>Completion</th><th>Status &amp; Cert #</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${dips.map((d) => `
+              <tr>
+                <td>
+                  <strong>${esc(d.studentName)}</strong>
+                  <div class="tiny muted">ID: <code>${esc(d.studentPortalId || d.rollNo || "-")}</code>${d.fatherName ? ` • S/O - D/O ${esc(d.fatherName)}` : ""}</div>
+                </td>
+                <td>
+                  <strong>${esc(d.courseTitle)}</strong>
+                  <div class="tiny muted">${esc(d.durationLabel || `${d.durationMonths || 3} Month Course`)}</div>
+                </td>
+                <td class="tiny">${Number(d.lessonsCompleted || 0)} / ${Number(d.totalLessons || 0)} Lessons</td>
+                <td>
+                  <span class="pill ${pillClass(d.status)}">${esc(d.status || "Pending Approval")}</span>
+                  <div class="tiny muted">${esc(d.serialNo || "")} • ${esc(d.issuedAtLabel || d.requestedAtLabel || "")}</div>
+                </td>
+                <td>
+                  <div class="chip-bar">
+                    ${d.status !== "Issued" ? `<button class="btn btn-sm btn-emerald" data-dip-approve="${esc(d.id)}">✓ Approve &amp; Issue</button>` : ""}
+                    ${d.status === "Pending Approval" ? `<button class="btn btn-sm btn-outline" data-dip-reject="${esc(d.id)}">Reject</button>` : ""}
+                    <button class="btn btn-sm btn-primary" data-dip-print="${esc(d.id)}">🖨️ Print</button>
+                    <button class="btn btn-sm btn-danger" data-dip-del="${esc(d.id)}">Del</button>
+                  </div>
+                </td>
+              </tr>`).join("") || `<tr><td colspan="5" class="muted">No completion diplomas generated yet. Mark courses as "Diploma Eligible" in Courses tab or click "+ Award / Issue Diploma".</td></tr>`}
           </tbody>
         </table>
       </div>`;
@@ -410,23 +509,40 @@ export function renderLmsAdminTab(deps) {
         </table>
       </div>`;
   } else {
-    const reqs = state.lmsPasswordRequests || [];
     bodyHtml = `
       <div class="card-head">
-        <div><h3>🔐 Student Password Reset Requests (${reqCount} Pending)</h3></div>
+        <div>
+          <h3>🔐 Password Reset Requests (${reqCount} Pending / ${combinedRequests.length} Total)</h3>
+          <span class="tiny muted">Includes pre-login Forgot Password requests submitted by students &amp; teachers before signing in</span>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Portal ID</th><th>Name</th><th>Contact</th><th>Status</th><th>Action</th></tr></thead>
+          <thead><tr><th>Portal ID</th><th>Name &amp; Source</th><th>Contact &amp; Note</th><th>Status</th><th>Action</th></tr></thead>
           <tbody>
-            ${reqs.map((r) => `
-              <tr>
-                <td><code>${esc(r.portalId)}</code></td>
-                <td><strong>${esc(r.personName)}</strong><div class="tiny muted">${esc(r.schoolNote || "")}</div></td>
-                <td>${esc(r.contact || "-")}</td>
-                <td><span class="pill ${pillClass(r.status)}">${esc(r.status || "Pending")}</span></td>
-                <td><button class="btn btn-sm btn-emerald" data-req-done="${esc(r.id)}">Mark Resolved</button></td>
-              </tr>`).join("") || `<tr><td colspan="5" class="muted">No pending password requests.</td></tr>`}
+            ${combinedRequests.map((r) => {
+              const matchedStu = state.students.find((x) => r.portalId && String(x.lmsPortalId || "").toUpperCase() === String(r.portalId).toUpperCase());
+              return `
+                <tr>
+                  <td><code>${esc(r.portalId)}</code></td>
+                  <td>
+                    <strong>${esc(r.personName)}</strong>
+                    <div><span class="pill ${r._source === "public" ? "p-amber" : "p-blue"}">${r._source === "public" ? "Forgot Password Form" : "LMS Portal"}</span></div>
+                  </td>
+                  <td>
+                    ${esc(r.contact || "-")}
+                    <div class="tiny muted">${esc(r.schoolNote || r.dateStr || "")}</div>
+                  </td>
+                  <td><span class="pill ${pillClass(r.status || "Pending")}">${esc(r.status || "Pending")}</span></td>
+                  <td>
+                    <div class="chip-bar">
+                      ${matchedStu ? `<button class="btn btn-sm btn-primary" data-req-reset-stu="${esc(matchedStu.id)}">Reset Password</button>` : ""}
+                      <button class="btn btn-sm btn-emerald" data-req-done="${esc(r.id)}" data-req-src="${esc(r._source)}">Mark Resolved</button>
+                      <button class="btn btn-sm btn-danger" data-req-del="${esc(r.id)}" data-req-src="${esc(r._source)}">Del</button>
+                    </div>
+                  </td>
+                </tr>`;
+            }).join("") || `<tr><td colspan="5" class="muted">No password reset requests submitted yet.</td></tr>`}
           </tbody>
         </table>
       </div>`;
@@ -451,7 +567,8 @@ export function renderLmsAdminTab(deps) {
     <div class="card">
       <div class="chip-bar" style="margin-bottom:16px;">
         <button class="chip ${mode === "students" ? "active" : ""}" data-lmode="students">🎓 Student Logins</button>
-        <button class="chip ${mode === "courses" ? "active" : ""}" data-lmode="courses">📚 ${courseLabel}s &amp; Teachers</button>
+        <button class="chip ${mode === "courses" ? "active" : ""}" data-lmode="courses">📚 ${courseLabel}s &amp; Short Courses</button>
+        <button class="chip ${mode === "diplomas" ? "active" : ""}" data-lmode="diplomas">🏆 Diplomas ${dipPendingCnt ? `(${dipPendingCnt})` : ""}</button>
         <button class="chip ${mode === "teachers" ? "active" : ""}" data-lmode="teachers">👩‍🏫 Teacher Access</button>
         <button class="chip ${mode === "scheme_exams" ? "active" : ""}" data-lmode="scheme_exams">📖 Scheme &amp; Exams</button>
         <button class="chip ${mode === "handbook" ? "active" : ""}" data-lmode="handbook">📘 Handbook</button>
@@ -469,7 +586,6 @@ export function renderLmsAdminTab(deps) {
     const nextCfg = { ...(state.settings?.lmsConfig || {}), educationMode: nextMode };
     await setDoc(doc(db, "users", state.user.uid), { educationMode: nextMode, lmsConfig: nextCfg, updatedAt: serverTimestamp() }, { merge: true });
     state.settings = { ...state.settings, educationMode: nextMode, lmsConfig: nextCfg };
-    // Push updated mode into active student portal docs
     for (const s of state.students) {
       if (s.lmsKeyHash) await syncSingleStudentPortal({ db, state, student: s }).catch(() => {});
     }
@@ -483,6 +599,48 @@ export function renderLmsAdminTab(deps) {
   host.querySelectorAll("[data-lmode]").forEach((b) => {
     b.onclick = () => { state.subTab.lms = b.dataset.lmode; renderLmsAdminTab(deps); };
   });
+
+  // Helper modal to reset/edit single student login
+  const openStudentLoginModal = (s) => {
+    if (!s) return;
+    openModal(`Student LMS Login — ${s.name}`, `
+      <form id="stuLmsForm" class="form-stack">
+        <div class="grid-2-sm">
+          <label>Student LMS ID * <input name="lmsPortalId" value="${esc(s.lmsPortalId || randomCode("STU"))}" required /></label>
+          <label>Password * <input name="lmsPortalPassword" value="${esc(s.lmsPortalPassword || randomPassword())}" required /></label>
+        </div>
+        <label>Status
+          <select name="lmsActive">
+            <option value="true" ${s.lmsActive !== false ? "selected" : ""}>Active</option>
+            <option value="false" ${s.lmsActive === false ? "selected" : ""}>Disabled</option>
+          </select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" id="cancelSlmsBtn">Cancel</button>
+          <button type="submit" class="btn btn-emerald">Save &amp; Sync LMS</button>
+        </div>
+      </form>
+    `, (root) => {
+      root.querySelector("#cancelSlmsBtn").onclick = closeModal;
+      root.querySelector("#stuLmsForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const portalId = String(fd.get("lmsPortalId") || "").trim().toUpperCase();
+        const portalPwd = String(fd.get("lmsPortalPassword") || "").trim();
+        const active = fd.get("lmsActive") === "true";
+        const oldHash = s.lmsKeyHash || "";
+        const newHash = await sha256Hex(`ABC_STUDENT_V1|${portalId}|${portalPwd}`);
+        await updateDoc(doc(db, "users", state.user.uid, "students", s.id), {
+          lmsPortalId: portalId, lmsPortalPassword: portalPwd, lmsKeyHash: newHash, lmsActive: active, updatedAt: serverTimestamp(),
+        });
+        if (oldHash && oldHash !== newHash) await deleteDoc(doc(db, "studentPortals", oldHash)).catch(() => {});
+        await syncSingleStudentPortal({ db, state, student: { ...s, lmsPortalId: portalId, lmsKeyHash: newHash, lmsActive: active } });
+        await logAudit("Student LMS", "EDITED", `Set LMS login ${portalId} for ${s.name}`);
+        showToast(`Saved! ID: ${portalId} | Pass: ${portalPwd}`);
+        closeModal();
+      };
+    });
+  };
 
   // Student Logins Actions
   host.querySelector("#lmsBulkGenBtn")?.addEventListener("click", async () => {
@@ -515,47 +673,7 @@ export function renderLmsAdminTab(deps) {
   });
 
   host.querySelectorAll("[data-stu-lms-set]").forEach((b) => {
-    b.onclick = () => {
-      const s = state.students.find((x) => x.id === b.dataset.stuLmsSet);
-      if (!s) return;
-      openModal(`Student LMS Login — ${s.name}`, `
-        <form id="stuLmsForm" class="form-stack">
-          <div class="grid-2-sm">
-            <label>Student LMS ID * <input name="lmsPortalId" value="${esc(s.lmsPortalId || randomCode("STU"))}" required /></label>
-            <label>Password * <input name="lmsPortalPassword" value="${esc(s.lmsPortalPassword || randomPassword())}" required /></label>
-          </div>
-          <label>Status
-            <select name="lmsActive">
-              <option value="true" ${s.lmsActive !== false ? "selected" : ""}>Active</option>
-              <option value="false" ${s.lmsActive === false ? "selected" : ""}>Disabled</option>
-            </select>
-          </label>
-          <div class="modal-actions">
-            <button type="button" class="btn btn-outline" id="cancelSlmsBtn">Cancel</button>
-            <button type="submit" class="btn btn-emerald">Save &amp; Sync LMS</button>
-          </div>
-        </form>
-      `, (root) => {
-        root.querySelector("#cancelSlmsBtn").onclick = closeModal;
-        root.querySelector("#stuLmsForm").onsubmit = async (e) => {
-          e.preventDefault();
-          const fd = new FormData(e.target);
-          const portalId = String(fd.get("lmsPortalId") || "").trim().toUpperCase();
-          const portalPwd = String(fd.get("lmsPortalPassword") || "").trim();
-          const active = fd.get("lmsActive") === "true";
-          const oldHash = s.lmsKeyHash || "";
-          const newHash = await sha256Hex(`ABC_STUDENT_V1|${portalId}|${portalPwd}`);
-          await updateDoc(doc(db, "users", state.user.uid, "students", s.id), {
-            lmsPortalId: portalId, lmsPortalPassword: portalPwd, lmsKeyHash: newHash, lmsActive: active, updatedAt: serverTimestamp(),
-          });
-          if (oldHash && oldHash !== newHash) await deleteDoc(doc(db, "studentPortals", oldHash)).catch(() => {});
-          await syncSingleStudentPortal({ db, state, student: { ...s, lmsPortalId: portalId, lmsKeyHash: newHash, lmsActive: active } });
-          await logAudit("Student LMS", "EDITED", `Set LMS login ${portalId} for ${s.name}`);
-          showToast(`Saved! ID: ${portalId} | Pass: ${portalPwd}`);
-          closeModal();
-        };
-      });
-    };
+    b.onclick = () => openStudentLoginModal(state.students.find((x) => x.id === b.dataset.stuLmsSet));
   });
 
   host.querySelectorAll("[data-stu-lms-toggle]").forEach((b) => {
@@ -569,26 +687,56 @@ export function renderLmsAdminTab(deps) {
     };
   });
 
-  // Courses & Teacher Assignment
+  // Courses & Short-Course Modal
   const openCourseModal = (existing = null) => {
     const c = existing || {};
-    openModal(existing ? `Edit ${courseLabel}: ${c.title}` : `Create LMS ${courseLabel}`, `
+    const cType = c.courseType || "regular";
+    openModal(existing ? `Edit ${courseLabel}: ${c.title}` : `Create LMS ${courseLabel} / Short Course`, `
       <form id="lmsCourseForm" class="form-stack">
         <div class="grid-2-sm">
-          <label>Code * <input name="code" value="${esc(c.code || "")}" placeholder="${isCollege ? "CS101" : "MTH-10"}" required /></label>
-          <label>${courseLabel} Title * <input name="title" value="${esc(c.title || "")}" placeholder="${isCollege ? "Intro to Computing" : "Mathematics"}" required /></label>
+          <label>Code * <input name="code" value="${esc(c.code || "")}" placeholder="${isCollege ? "CS101" : "DIT-03"}" required /></label>
+          <label>${courseLabel} Title * <input name="title" value="${esc(c.title || "")}" placeholder="e.g. Basic Computer Course" required /></label>
         </div>
         <div class="grid-2-sm">
-          <label>${unitLabel} * <input name="className" value="${esc(c.className || "")}" placeholder="${isCollege ? "Semester 1" : "Class 10"}" required /></label>
-          <label>${creditLabel} <input name="creditHours" type="number" min="1" value="${Number(c.creditHours || (isCollege ? 3 : 5))}" /></label>
+          <label>Course Type
+            <select name="courseType" id="crsTypeSel">
+              <option value="regular" ${cType === "regular" ? "selected" : ""}>📘 Regular Academic ${courseLabel}</option>
+              <option value="short_course" ${cType === "short_course" ? "selected" : ""}>📜 Short Course / Diploma Program</option>
+            </select>
+          </label>
+          <label>${unitLabel} / Batch * <input name="className" value="${esc(c.className || "")}" placeholder="${cType === "short_course" ? "Short Course" : (isCollege ? "Semester 1" : "Class 10")}" required /></label>
         </div>
-        <label>Assign Teacher
-          <select name="teacherDocId">
-            <option value="">-- Unassigned --</option>
-            ${state.teachers.map((t) => `<option value="${esc(t.id)}" ${c.teacherDocId === t.id ? "selected" : ""}>${esc(t.name)} (${esc(t.portalId || "No ID")})</option>`).join("")}
-          </select>
+        <div class="grid-2-sm" id="shortCourseFields" style="${cType === "short_course" ? "" : "opacity:0.75;"}">
+          <label>Duration (Months)
+            <select name="durationMonths">
+              <option value="0" ${!c.durationMonths ? "selected" : ""}>-- N/A (Regular) --</option>
+              <option value="1" ${Number(c.durationMonths) === 1 ? "selected" : ""}>1 Month</option>
+              <option value="2" ${Number(c.durationMonths) === 2 ? "selected" : ""}>2 Months</option>
+              <option value="3" ${Number(c.durationMonths) === 3 ? "selected" : ""}>3 Months</option>
+              <option value="6" ${Number(c.durationMonths) === 6 ? "selected" : ""}>6 Months</option>
+              <option value="12" ${Number(c.durationMonths) === 12 ? "selected" : ""}>12 Months (1 Year Diploma)</option>
+              <option value="24" ${Number(c.durationMonths) === 24 ? "selected" : ""}>24 Months (2 Year Associate)</option>
+            </select>
+          </label>
+          <label>Certificate Duration Label <input name="durationLabel" value="${esc(c.durationLabel || "")}" placeholder="e.g. Three Month Certificate Course" /></label>
+        </div>
+        <div class="grid-2-sm">
+          <label>${creditLabel} <input name="creditHours" type="number" min="1" value="${Number(c.creditHours || (isCollege ? 3 : 5))}" /></label>
+          <label>Assign Teacher
+            <select name="teacherDocId">
+              <option value="">-- Unassigned --</option>
+              ${state.teachers.map((t) => `<option value="${esc(t.id)}" ${c.teacherDocId === t.id ? "selected" : ""}>${esc(t.name)} (${esc(t.portalId || "No ID")})</option>`).join("")}
+            </select>
+          </label>
+        </div>
+        <label>Syllabus Modules / Topics (Comma separated — printed on Completion Diploma Certificate)
+          <textarea name="syllabusTopics" rows="2" placeholder="e.g. MS Word, Excel, PowerPoint, Web Browsing, Typing">${esc(Array.isArray(c.syllabusTopics) ? c.syllabusTopics.join(", ") : (c.syllabusTopics || ""))}</textarea>
         </label>
-        <p class="tiny muted">Students whose ${unitLabel} matches <strong>"${esc(unitLabel)}"</strong> above are automatically enrolled.</p>
+        <label style="flex-direction:row;align-items:center;gap:8px;font-weight:700;">
+          <input type="checkbox" name="diplomaEligible" ${c.diplomaEligible || cType === "short_course" ? "checked" : ""} style="width:auto;" />
+          🏆 Award Course Completion Diploma when Student finishes all verified lessons
+        </label>
+        <p class="tiny muted">Students matching ${unitLabel} OR enrolled via <strong>📅 Enroll</strong> gain instant access.</p>
         <div class="modal-actions">
           <button type="button" class="btn btn-outline" id="cancelCrsBtn">Cancel</button>
           <button type="submit" class="btn btn-primary">${existing ? "Save Changes" : `Create ${courseLabel}`}</button>
@@ -601,10 +749,23 @@ export function renderLmsAdminTab(deps) {
         const fd = new FormData(e.target);
         const teacherDocId = String(fd.get("teacherDocId") || "");
         const teacher = state.teachers.find((t) => t.id === teacherDocId);
+        const courseType = String(fd.get("courseType") || "regular");
+        const durationMonths = Number(fd.get("durationMonths") || (courseType === "short_course" ? 3 : 0));
+        const durationLabel = String(fd.get("durationLabel") || "").trim() || (durationMonths > 0 ? `${durationMonths} Month Course` : "");
+        const syllabusTopics = String(fd.get("syllabusTopics") || "")
+          .split(/[\n,]/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+
         const payload = {
           code: String(fd.get("code") || "").trim().toUpperCase(),
           title: String(fd.get("title") || "").trim(),
           className: String(fd.get("className") || "").trim(),
+          courseType,
+          durationMonths,
+          durationLabel,
+          syllabusTopics,
+          diplomaEligible: Boolean(fd.get("diplomaEligible")) || courseType === "short_course",
           creditHours: Number(fd.get("creditHours") || (isCollege ? 3 : 5)),
           teacherDocId: teacher?.id || "",
           teacherName: teacher?.name || "",
@@ -629,7 +790,90 @@ export function renderLmsAdminTab(deps) {
     });
   };
 
+  // Enroll Students & Validity Dates Modal
+  const openEnrollCourseModal = (course) => {
+    if (!course) return;
+    const today = localTodayStr();
+    const defaultEnd = course.durationMonths > 0 ? addMonthsToDateStr(today, course.durationMonths) : "";
+    const currentIds = new Set(Array.isArray(course.enrolledStudentIds) ? course.enrolledStudentIds : []);
+    state.students.forEach((s) => {
+      if ((s.enrolledCourseIds || []).includes(course.id)) currentIds.add(s.id);
+    });
+
+    openModal(`Enroll Students — ${course.code} ${course.title}`, `
+      <form id="crsEnrollForm" class="form-stack">
+        <div class="grid-2-sm">
+          <label>Enrollment Start Date <input type="date" name="startDate" value="${esc(today)}" /></label>
+          <label>Expiry / End Date <input type="date" name="endDate" value="${esc(defaultEnd)}" /></label>
+        </div>
+        <div style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:10px;">
+          ${state.students.map((s) => `
+            <label style="flex-direction:row;align-items:center;gap:8px;margin-bottom:6px;font-weight:600;">
+              <input type="checkbox" name="stuIds" value="${esc(s.id)}" ${currentIds.has(s.id) ? "checked" : ""} style="width:auto;" />
+              <span>${esc(s.name)} <small class="muted">(${esc(s.className)} • ${esc(s.lmsPortalId || s.rollNo)})</small></span>
+            </label>
+          `).join("") || `<div class="muted">No students added yet.</div>`}
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" id="cancelEnrollBtn">Cancel</button>
+          <button type="submit" class="btn btn-emerald">Save Enrollment &amp; Sync Portals</button>
+        </div>
+      </form>
+    `, (root) => {
+      root.querySelector("#cancelEnrollBtn").onclick = closeModal;
+      root.querySelector("#crsEnrollForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const startDate = String(fd.get("startDate") || today).trim();
+        const endDate = String(fd.get("endDate") || "").trim();
+        const selectedIds = fd.getAll("stuIds").map(String);
+
+        await updateDoc(doc(db, "users", state.user.uid, "lmsCourses", course.id), {
+          enrolledStudentIds: selectedIds,
+          updatedAt: serverTimestamp(),
+        });
+
+        for (const s of state.students) {
+          const isChecked = selectedIds.includes(s.id);
+          const prevIds = Array.isArray(s.enrolledCourseIds) ? s.enrolledCourseIds : [];
+          const nextIds = isChecked ? [...new Set([...prevIds, course.id])] : prevIds.filter((x) => x !== course.id);
+          const prevMap = { ...(s.courseEnrollments || {}) };
+          if (isChecked) {
+            prevMap[course.id] = {
+              startDate,
+              endDate,
+              durationMonths: Number(course.durationMonths || 0),
+              status: "active",
+            };
+          } else {
+            delete prevMap[course.id];
+          }
+          if (isChecked || prevIds.includes(course.id) || (s.courseEnrollments || {})[course.id]) {
+            await updateDoc(doc(db, "users", state.user.uid, "students", s.id), {
+              enrolledCourseIds: nextIds,
+              courseEnrollments: prevMap,
+              updatedAt: serverTimestamp(),
+            });
+            if (s.lmsKeyHash) {
+              await syncSingleStudentPortal({
+                db,
+                state,
+                student: { ...s, enrolledCourseIds: nextIds, courseEnrollments: prevMap },
+              });
+            }
+          }
+        }
+        await logAudit("Course Enrollment", "EDITED", `Enrolled ${selectedIds.length} students in ${course.code} (${startDate} -> ${endDate || "Open"})`);
+        showToast(`Enrolled ${selectedIds.length} student(s) & synced portals!`);
+        closeModal();
+      };
+    });
+  };
+
   host.querySelector("#lmsAddCourseBtn")?.addEventListener("click", () => openCourseModal(null));
+  host.querySelectorAll("[data-crs-enroll]").forEach((b) => {
+    b.onclick = () => openEnrollCourseModal((state.lmsCourses || []).find((x) => x.id === b.dataset.crsEnroll));
+  });
   host.querySelectorAll("[data-crs-edit]").forEach((b) => {
     b.onclick = () => openCourseModal((state.lmsCourses || []).find((x) => x.id === b.dataset.crsEdit));
   });
@@ -638,6 +882,131 @@ export function renderLmsAdminTab(deps) {
       if (!confirm(`Delete this ${courseLabel.toLowerCase()}?`)) return;
       await deleteDoc(doc(db, "users", state.user.uid, "lmsCourses", b.dataset.crsDel));
       showToast("Deleted");
+    };
+  });
+
+  // Diplomas & Short Course Certificate Actions
+  const setDiplomaMode = async (nextMode) => {
+    const nextCfg = { ...(state.settings?.lmsConfig || {}), diplomaIssueMode: nextMode };
+    await setDoc(doc(db, "users", state.user.uid), { lmsConfig: nextCfg, updatedAt: serverTimestamp() }, { merge: true });
+    state.settings = { ...state.settings, lmsConfig: nextCfg };
+    for (const s of state.students) {
+      if (s.lmsKeyHash) await syncSingleStudentPortal({ db, state, student: s }).catch(() => {});
+    }
+    await logAudit("Diplomas", "EDITED", `Switched Diploma approval mode to ${nextMode}`);
+    showToast(`Diploma mode set to ${nextMode === "auto" ? "Auto-Issue" : "Manual Admin Approval"}`);
+    renderLmsAdminTab(deps);
+  };
+  host.querySelector("#setDipAutoBtn")?.addEventListener("click", () => setDiplomaMode("auto"));
+  host.querySelector("#setDipManualBtn")?.addEventListener("click", () => setDiplomaMode("manual"));
+
+  host.querySelector("#manualIssueDipBtn")?.addEventListener("click", () => {
+    openModal("Award / Issue Course Diploma", `
+      <form id="manualDipForm" class="form-stack">
+        <label>Select Student *
+          <select name="studentDocId" required>
+            ${state.students.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.className)} • ${esc(s.lmsPortalId || s.rollNo)})</option>`).join("") || `<option value="">No Students</option>`}
+          </select>
+        </label>
+        <label>Select Course / Program *
+          <select name="courseId" required>
+            ${(state.lmsCourses || []).map((c) => `<option value="${esc(c.id)}">${esc(c.code)} — ${esc(c.title)} ${c.durationLabel ? `(${esc(c.durationLabel)})` : ""}</option>`).join("") || `<option value="custom">Custom Certificate Course</option>`}
+          </select>
+        </label>
+        <div class="grid-2-sm">
+          <label>Serial / Cert No <input name="serialNo" value="CERT-${Date.now().toString().slice(-5)}" required /></label>
+          <label>Grade / Honors <input name="grade" value="A+" placeholder="A+ / Pass" /></label>
+        </div>
+        <label>Topics / Modules Printed on Certificate (Optional override)
+          <input name="syllabusTopics" placeholder="Leave blank to use Course syllabus topics" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" id="cancelMdBtn">Cancel</button>
+          <button type="submit" class="btn btn-emerald">🏆 Issue &amp; Sync to Student Portal</button>
+        </div>
+      </form>
+    `, (root) => {
+      root.querySelector("#cancelMdBtn").onclick = closeModal;
+      root.querySelector("#manualDipForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const stu = state.students.find((x) => x.id === fd.get("studentDocId"));
+        if (!stu) return showToast("Select a valid student", true);
+        const crs = (state.lmsCourses || []).find((x) => x.id === fd.get("courseId"));
+        const customTopics = String(fd.get("syllabusTopics") || "").split(",").map((x) => x.trim()).filter(Boolean);
+        const topics = customTopics.length ? customTopics : (Array.isArray(crs?.syllabusTopics) ? crs.syllabusTopics : []);
+        const today = localTodayStr();
+        const docId = `${stu.lmsPortalId || stu.id}__${crs?.id || Date.now()}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+        await setDoc(doc(db, "users", state.user.uid, "lmsDiplomas", docId), {
+          studentDocId: stu.id,
+          studentPortalId: stu.lmsPortalId || stu.rollNo || "",
+          studentName: stu.name || "Student",
+          fatherName: stu.parentName || "",
+          rollNo: stu.rollNo || "",
+          photoUrl: stu.photoUrl || "",
+          courseId: crs?.id || "",
+          courseCode: crs?.code || "CERT",
+          courseTitle: crs?.title || "Certificate Course",
+          durationMonths: Number(crs?.durationMonths || 3),
+          durationLabel: crs?.durationLabel || `${crs?.durationMonths || 3} Month Course`,
+          syllabusTopics: topics,
+          grade: String(fd.get("grade") || "A+").trim(),
+          serialNo: String(fd.get("serialNo") || `CERT-${Date.now().toString().slice(-5)}`).trim(),
+          status: "Issued",
+          lessonsCompleted: 1,
+          totalLessons: 1,
+          issuedAtLabel: today,
+          requestedAtLabel: today,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }, { merge: true });
+        await logAudit("Diplomas", "ADDED", `Issued Diploma to ${stu.name} for ${crs?.title || "Course"}`);
+        showToast(`Diploma issued to ${stu.name}!`);
+        closeModal();
+      };
+    });
+  });
+
+  host.querySelectorAll("[data-dip-approve]").forEach((b) => {
+    b.onclick = async () => {
+      await updateDoc(doc(db, "users", state.user.uid, "lmsDiplomas", b.dataset.dipApprove), {
+        status: "Issued",
+        issuedAtLabel: localTodayStr(),
+        updatedAt: serverTimestamp(),
+      });
+      await logAudit("Diplomas", "EDITED", `Approved & issued Diploma #${b.dataset.dipApprove}`);
+      showToast("Diploma approved & issued to student!");
+    };
+  });
+  host.querySelectorAll("[data-dip-reject]").forEach((b) => {
+    b.onclick = async () => {
+      await updateDoc(doc(db, "users", state.user.uid, "lmsDiplomas", b.dataset.dipReject), {
+        status: "Rejected",
+        updatedAt: serverTimestamp(),
+      });
+      showToast("Diploma marked rejected");
+    };
+  });
+  host.querySelectorAll("[data-dip-print]").forEach((b) => {
+    b.onclick = () => {
+      const dip = (state.lmsDiplomas || []).find((x) => x.id === b.dataset.dipPrint);
+      if (!dip) return;
+      triggerDirectPrint(buildDiplomaCertificateHtml({
+        schoolName: state.settings?.schoolName || "ABC Model School",
+        address: state.settings?.address || "",
+        phone: state.settings?.phone || "",
+        email: state.settings?.email || "",
+        logoUrl: state.settings?.logoUrl || "",
+        principalName: state.settings?.lmsConfig?.principalName || "Principal / Director",
+        diploma: dip,
+        accentColor: state.settings?.lmsConfig?.diplomaAccentColor || "#4C1D95",
+      }));
+    };
+  });
+  host.querySelectorAll("[data-dip-del]").forEach((b) => {
+    b.onclick = async () => {
+      await deleteDoc(doc(db, "users", state.user.uid, "lmsDiplomas", b.dataset.dipDel));
+      showToast("Diploma record deleted");
     };
   });
 
@@ -658,10 +1027,32 @@ export function renderLmsAdminTab(deps) {
     };
   });
 
+  // Password Reset Requests Actions (Public + Private)
+  host.querySelectorAll("[data-req-reset-stu]").forEach((b) => {
+    b.onclick = () => openStudentLoginModal(state.students.find((x) => x.id === b.dataset.reqResetStu));
+  });
   host.querySelectorAll("[data-req-done]").forEach((b) => {
     b.onclick = async () => {
-      await updateDoc(doc(db, "users", state.user.uid, "lmsPasswordRequests", b.dataset.reqDone), { status: "Completed", updatedAt: serverTimestamp() });
-      showToast("Request marked resolved");
+      const id = b.dataset.reqDone;
+      const src = b.dataset.reqSrc;
+      const ref = src === "public"
+        ? doc(db, "lmsPublicResetRequests", id)
+        : doc(db, "users", state.user.uid, "lmsPasswordRequests", id);
+      await updateDoc(ref, { status: "Completed", updatedAt: serverTimestamp() });
+      updateAdminBadges?.();
+      showToast("Reset request marked resolved!");
+    };
+  });
+  host.querySelectorAll("[data-req-del]").forEach((b) => {
+    b.onclick = async () => {
+      const id = b.dataset.reqDel;
+      const src = b.dataset.reqSrc;
+      const ref = src === "public"
+        ? doc(db, "lmsPublicResetRequests", id)
+        : doc(db, "users", state.user.uid, "lmsPasswordRequests", id);
+      await deleteDoc(ref);
+      updateAdminBadges?.();
+      showToast("Request deleted");
     };
   });
 
@@ -786,6 +1177,7 @@ export function renderLmsAdminTab(deps) {
         updatedAt: serverTimestamp(),
       });
       await logAudit("Student Services", "EDITED", `Marked service request ${status}`);
+      updateAdminBadges?.();
       showToast(`Service request marked ${status}!`);
     };
   });
@@ -803,6 +1195,7 @@ export function renderLmsAdminTab(deps) {
         updatedAt: serverTimestamp(),
       });
       await logAudit("Helpdesk Ticket", "EDITED", `Updated ticket status to ${status}`);
+      updateAdminBadges?.();
       showToast(`Ticket marked ${status}!`);
     };
   });
@@ -854,6 +1247,7 @@ export function renderLmsAdminTab(deps) {
         }
       }
       await logAudit("Course Selection", "EDITED", `Approved & enrolled ${req.studentName} (${courseIds.length} courses)`);
+      updateAdminBadges?.();
       showToast(`Approved & enrolled ${req.studentName}!`);
     };
   });
@@ -869,6 +1263,7 @@ export function renderLmsAdminTab(deps) {
         updatedAt: serverTimestamp(),
       });
       await logAudit("Course Selection", "EDITED", "Rejected course selection request");
+      updateAdminBadges?.();
       showToast("Selection request rejected");
     };
   });
